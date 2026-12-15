@@ -218,7 +218,7 @@ pnpm --filter @yunbox/server start cos check
 pnpm --filter @yunbox/server start --storage cos --storage-config yunbox.storage.json
 ```
 
-配置文件只记录路由、不含密钥；运行时的 COS 凭据和 CloudBase 元数据配置见[部署指南](./docs/deploy.md)。
+配置文件只记录路由、不含密钥；运行时的 COS 凭据和容器部署说明见[部署指南](./docs/deploy.md)。
 
 ### 发布（维护者）
 

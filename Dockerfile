@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 #
-# YunBox Git LFS server image. See docs/deploy.md for CloudBase CloudRun.
+# YunBox Git LFS server image. See docs/deploy.md for container deployment.
 #
 # Every setting comes from environment variables (command-line options in CMD
 # override them). The image defaults to COS storage and to listening on all
@@ -45,8 +45,7 @@ RUN mkdir /data && chown node:node /data
 
 USER node
 
-# The port is YUNBOX_PORT, else PORT (which CloudBase CloudRun sets to the
-# configured listen port), else 8080.
+# The port is YUNBOX_PORT, else PORT (for PaaS/container platforms), else 8080.
 EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \

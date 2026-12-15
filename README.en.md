@@ -218,7 +218,7 @@ pnpm --filter @yunbox/server start cos check
 pnpm --filter @yunbox/server start --storage cos --storage-config yunbox.storage.json
 ```
 
-The configuration file contains routes, with no keys. Runtime COS credentials and CloudBase metadata settings are covered in the [deployment guide](./docs/deploy.md) (Chinese).
+The configuration file contains routes, with no keys. Runtime COS credentials and container deployment details are covered in the [deployment guide](./docs/deploy.md) (Chinese).
 
 ### Releases (maintainers)
 

@@ -22,8 +22,8 @@ environment variables):
   --storage       local or cos; YUNBOX_STORAGE (default: local)
   --storage-dir   Local storage directory; YUNBOX_STORAGE_DIR (default: .yunbox-data)
   --storage-config  COS routing file (see "yunbox-server cos --help"); YUNBOX_STORAGE_CONFIG
-  --metadata      Where tokens and grants live: local or cloudbase; YUNBOX_METADATA
-                  (default: cloudbase with COS storage, local otherwise)
+  --metadata      Where tokens and grants live: local; YUNBOX_METADATA
+                  (default: local)
   --metadata-dir  Local metadata directory; YUNBOX_METADATA_DIR
                   (default: <storage-dir>/_yunbox/metadata)
 `

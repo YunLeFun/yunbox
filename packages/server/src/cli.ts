@@ -34,9 +34,8 @@ Serve options (each falls back to an environment variable, then a default):
   --storage-config  COS routing file, or inline JSON, that maps repositories to
                   buckets and prefixes; replaces YUNBOX_COS_BUCKET / REGION / PREFIX.
                   Create it with "yunbox-server cos setup"; YUNBOX_STORAGE_CONFIG
-  --metadata      Where tokens, grants, locks and the audit log live: local or
-                  cloudbase; YUNBOX_METADATA (default: cloudbase with COS storage,
-                  local otherwise)
+  --metadata      Where tokens, grants, locks and the audit log live: local;
+                  YUNBOX_METADATA (default: local)
   --metadata-dir  Local metadata directory; YUNBOX_METADATA_DIR
                   (default: <storage-dir>/_yunbox/metadata)
   --help, -h      Show this help
@@ -49,10 +48,8 @@ Every request except GET /_health needs HTTP Basic authentication whose
 password is a token from "yunbox-server token create". COS storage reads
 YUNBOX_COS_BUCKET, YUNBOX_COS_REGION, optional YUNBOX_COS_PREFIX, and
 credentials from TENCENTCLOUD_SECRETID, TENCENTCLOUD_SECRETKEY and
-TENCENTCLOUD_SESSIONTOKEN. CloudBase metadata reads YUNBOX_CLOUDBASE_ENV,
-optional YUNBOX_CLOUDBASE_ENDPOINT and YUNBOX_CLOUDBASE_COLLECTION_PREFIX, and
-signs requests with the same TENCENTCLOUD_* keys unless YUNBOX_CLOUDBASE_API_KEY
-is set. Access logs are JSON lines on stdout and never contain tokens or URLs.
+TENCENTCLOUD_SESSIONTOKEN. Access logs are JSON lines on stdout and never
+contain tokens or URLs.
 `
 
 /**

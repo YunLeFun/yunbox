@@ -14,8 +14,8 @@ export const DEFAULT_STORAGE_DIRECTORY = '.yunbox-data'
 
 /**
  * Environment variables that configure the server, in lookup order after the
- * matching command-line option. `PORT` is the port container platforms such as
- * CloudBase CloudRun tell the service to listen on.
+ * matching command-line option. `PORT` is the port container platforms
+ * tell the service to listen on.
  */
 export const CONFIG_ENVIRONMENT = {
   host: ['YUNBOX_HOST'],
@@ -50,7 +50,8 @@ export interface StorageSettings {
   storageDirectory: string
   /** COS routing file path or inline JSON; when set, COS buckets come from it instead of YUNBOX_COS_*. */
   storageConfig?: string
-  metadata: 'local' | 'cloudbase'
+  /** Metadata backend (`local`). */
+  metadata: 'local'
   /** Directory of local metadata. */
   metadataDirectory: string
 }
@@ -100,23 +101,20 @@ function resolveStorage(values: StorageOptionValues, env: NodeJS.ProcessEnv, pro
       problem.startsWith('storage configuration') ? `${problem} (from ${storageConfigSetting.source})` : problem))
   }
   const metadata = pick('metadata', values.metadata, env, CONFIG_ENVIRONMENT.metadata, defaultMetadataKind(kind.value))
-  const metadataKind = metadata.value === 'cloudbase' ? 'cloudbase' : 'local'
-  if (metadata.value !== 'local' && metadata.value !== 'cloudbase') {
-    problems.push(`metadata (from ${metadata.source}) must be local or cloudbase`)
+  if (metadata.value !== 'local') {
+    problems.push(`metadata (from ${metadata.source}) must be local`)
   }
   else {
-    // Missing Tencent Cloud keys are already reported once for COS storage.
-    problems.push(...checkMetadataEnvironment(metadata.value, env).filter(problem =>
-      !(problem.startsWith('TENCENTCLOUD_SECRETID and') && problems.some(other => other.startsWith('TENCENTCLOUD_SECRET')))))
+    problems.push(...checkMetadataEnvironment('local', env))
   }
-  return { kind: storageKind, storageDirectory, storageConfig, metadata: metadataKind, metadataDirectory }
+  return { kind: storageKind, storageDirectory, storageConfig, metadata: 'local', metadataDirectory }
 }
 
 /**
  * Resolve storage settings for `yunbox-server token` and `grant`, with the
  * same precedence as the server: command-line option, then the environment
  * variables in {@link CONFIG_ENVIRONMENT}, then the defaults. Metadata
- * defaults to `cloudbase` with COS storage and `local` otherwise.
+ * defaults to `local`.
  *
  * @throws {ConfigError} listing every problem, including missing COS variables.
  */

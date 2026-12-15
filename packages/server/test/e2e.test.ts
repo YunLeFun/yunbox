@@ -12,10 +12,7 @@ import { join } from 'node:path'
 import { CosObjectStorage, LocalFileObjectStorage } from '@yunbox/core'
 import { afterEach, describe, expect, it } from 'vitest'
 import { FakeCosServer } from '../../core/test/fake-cos-server.ts'
-import { CloudBaseMetadataStore } from '../src/metadata-cloudbase.ts'
 import { LocalMetadataStore } from '../src/metadata-local.ts'
-import { METADATA_COLLECTIONS } from '../src/metadata.ts'
-import { FakeCloudBaseServer } from './fake-cloudbase-server.ts'
 import { runGitLfsWorkflow, WORKFLOW_REPOSITORY } from './lfs-workflow.ts'
 
 const cleanups: Array<() => Promise<void>> = []
@@ -43,7 +40,7 @@ describe('git LFS end-to-end workflow', () => {
     })
   }, 120_000)
 
-  it('transfers objects directly to COS through presigned URLs and enforces tokens kept in CloudBase', async () => {
+  it('transfers objects directly to COS through presigned URLs and enforces local metadata tokens', async () => {
     const credentials = {
       secretId: 'AKIDTESTTESTTESTTESTTESTTESTTEST',
       secretKey: 'test-secret-key-test-secret-key',
@@ -51,8 +48,8 @@ describe('git LFS end-to-end workflow', () => {
     }
     const cos = await new FakeCosServer(credentials).start()
     cleanups.push(() => cos.close())
-    const cloudbase = await new FakeCloudBaseServer(credentials, METADATA_COLLECTIONS.map(name => `yunbox_${name}`)).start()
-    cleanups.push(() => cloudbase.close())
+    const metadataDirectory = await mkdtemp(join(tmpdir(), 'yunbox-e2e-meta-'))
+    cleanups.push(() => rm(metadataDirectory, { recursive: true, force: true }))
     const storage = new CosObjectStorage({
       bucket: 'assets-1250000000',
       region: 'ap-guangzhou',
@@ -63,7 +60,7 @@ describe('git LFS end-to-end workflow', () => {
 
     const { oids } = await runGitLfsWorkflow({
       storage,
-      metadata: new CloudBaseMetadataStore({ envId: 'yunbox-test-1a2b3c', endpoint: cloudbase.origin, credentials: () => credentials }),
+      metadata: new LocalMetadataStore(metadataDirectory),
       writeStamp: async oid => cos.putCount(storage.objectKey(WORKFLOW_REPOSITORY, oid)),
       interruption: {
         start: oid => cos.interruptPuts(storage.objectKey(WORKFLOW_REPOSITORY, oid)),
@@ -78,11 +75,8 @@ describe('git LFS end-to-end workflow', () => {
       expect(cos.requests.some(request => request.key === key && request.method === 'GET' && request.presigned && request.status === 200)).toBe(true)
     }
     expect(cos.requests.every(request => request.status !== 403)).toBe(true)
-    // Tokens live in the document database; COS only holds objects and markers.
+    // Tokens live in the local metadata directory; COS only holds objects and markers.
     expect([...cos.objects.keys()].some(key => key.includes('_yunbox'))).toBe(false)
-    expect(cloudbase.collections.get('yunbox_tokens')?.size).toBe(3)
-    // Every CloudBase request was signed correctly; the only errors are lookups of absent documents.
-    expect(cloudbase.requests.filter(request => request.status >= 400 && request.code !== 'DOCUMENT_NOT_FOUND')).toEqual([])
   }, 120_000)
 })
 

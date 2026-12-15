@@ -2,14 +2,12 @@
 
 import type { CosCredentials, ObjectStorage } from '@yunbox/core'
 import type { LegacyTokenSource } from './legacy-tokens.ts'
-import type { CloudBaseCredentials } from './metadata-cloudbase.ts'
 import type { MetadataStore } from './metadata.ts'
 import { readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { CosObjectStorage, LocalFileObjectStorage } from '@yunbox/core'
 import { ConfigError } from './config-error.ts'
 import { LEGACY_TOKEN_DOCUMENT_NAME } from './legacy-tokens.ts'
-import { CloudBaseMetadataStore } from './metadata-cloudbase.ts'
 import { LocalMetadataStore } from './metadata-local.ts'
 import { readStorageRoutes, RoutedObjectStorage } from './storage-routes.ts'
 
@@ -28,7 +26,7 @@ export interface StorageSelection {
   storageDirectory: string
   /** COS routing file path or inline JSON (see `storage-routes.ts`); replaces the YUNBOX_COS_* bucket variables. */
   storageConfig?: string
-  /** `local` (files under `metadataDirectory`) or `cloudbase`. Defaults to `cloudbase` with COS and `local` otherwise. */
+  /** `local` (files under `metadataDirectory`). */
   metadata?: string
   /** Local metadata directory (default `<storageDirectory>/_yunbox/metadata`). */
   metadataDirectory?: string
@@ -45,8 +43,8 @@ export interface ConfiguredStorage {
 }
 
 /** Default metadata store for a storage kind. */
-export function defaultMetadataKind(storageKind: string): 'local' | 'cloudbase' {
-  return storageKind === 'cos' ? 'cloudbase' : 'local'
+export function defaultMetadataKind(_storageKind?: string): 'local' {
+  return 'local'
 }
 
 /** Default local metadata directory for a storage directory. */
@@ -69,9 +67,9 @@ export function configureStorage(selection: StorageSelection): ConfiguredStorage
     ...(selection.kind === 'local' || selection.kind === 'cos'
       ? checkStorageEnvironment(selection.kind, selection.env, selection.storageConfig)
       : ['storage must be local or cos']),
-    ...(metadataKind === 'local' || metadataKind === 'cloudbase'
-      ? checkMetadataEnvironment(metadataKind, selection.env)
-      : ['metadata must be local or cloudbase']),
+    ...(metadataKind === 'local'
+      ? checkMetadataEnvironment('local', selection.env)
+      : ['metadata must be local']),
   ]
   if (problems.length > 0)
     throw new ConfigError(problems)
@@ -110,9 +108,7 @@ export function configureStorage(selection: StorageSelection): ConfiguredStorage
     storageDescription = `Objects are stored in ${storageDirectory}`
   }
 
-  const metadata = metadataKind === 'cloudbase'
-    ? createCloudBaseMetadataFromEnvironment(selection.env)
-    : new LocalMetadataStore(resolve(selection.metadataDirectory ?? defaultMetadataDirectory(storageDirectory)))
+  const metadata = new LocalMetadataStore(resolve(selection.metadataDirectory ?? defaultMetadataDirectory(storageDirectory)))
   return {
     storage,
     metadata,
@@ -160,29 +156,11 @@ export function checkStorageEnvironment(kind: 'local' | 'cos', env: NodeJS.Proce
 
 /**
  * Check that the environment has what a metadata store needs, without
- * touching the network. CloudBase needs `YUNBOX_CLOUDBASE_ENV` and either
- * `YUNBOX_CLOUDBASE_API_KEY` or `TENCENTCLOUD_SECRETID` /
- * `TENCENTCLOUD_SECRETKEY`. Problems name variables but never contain their values.
+ * touching the network.
  *
  * @returns One message per problem; empty when the store can be created.
  */
-export function checkMetadataEnvironment(kind: 'local' | 'cloudbase', env: NodeJS.ProcessEnv): string[] {
-  if (kind === 'local')
-    return []
-  const problems: string[] = []
-  if (!isSet(env, 'YUNBOX_CLOUDBASE_ENV'))
-    problems.push('YUNBOX_CLOUDBASE_ENV must be set to use CloudBase metadata')
-  if (!isSet(env, 'YUNBOX_CLOUDBASE_API_KEY') && !(isSet(env, 'TENCENTCLOUD_SECRETID') && isSet(env, 'TENCENTCLOUD_SECRETKEY')))
-    problems.push('TENCENTCLOUD_SECRETID and TENCENTCLOUD_SECRETKEY (or YUNBOX_CLOUDBASE_API_KEY) must be set to use CloudBase metadata')
-  if (problems.length > 0)
-    return problems
-  try {
-    createCloudBaseMetadataFromEnvironment(env)
-  }
-  catch (error) {
-    // CloudBaseDocumentBackend reports which setting is malformed, never its value.
-    return [`CloudBase settings are invalid: ${(error as Error).message}`]
-  }
+export function checkMetadataEnvironment(_kind: 'local', _env: NodeJS.ProcessEnv): string[] {
   return []
 }
 
@@ -206,31 +184,6 @@ export function createCosStorageFromEnvironment(env: NodeJS.ProcessEnv): CosObje
     prefix: env.YUNBOX_COS_PREFIX,
     endpoint: env.YUNBOX_COS_ENDPOINT || undefined,
     credentials: () => readCosCredentials(env),
-  })
-}
-
-/**
- * Create the CloudBase metadata store from environment variables.
- *
- * `YUNBOX_CLOUDBASE_ENV` is the environment id; optional
- * `YUNBOX_CLOUDBASE_ENDPOINT` overrides the API origin (for example
- * `https://<env>.api.intl.tcloudbasegateway.com` outside the mainland) and
- * `YUNBOX_CLOUDBASE_COLLECTION_PREFIX` the collection prefix (default
- * `yunbox_`). Requests are signed with the Tencent Cloud key pair, re-read
- * before every request like COS, unless `YUNBOX_CLOUDBASE_API_KEY` is set, in
- * which case that server API key is sent instead.
- */
-export function createCloudBaseMetadataFromEnvironment(env: NodeJS.ProcessEnv): CloudBaseMetadataStore {
-  const envId = requireVariable(env, 'YUNBOX_CLOUDBASE_ENV', 'CloudBase metadata')
-  const credentials = (): CloudBaseCredentials => isSet(env, 'YUNBOX_CLOUDBASE_API_KEY')
-    ? { apiKey: env.YUNBOX_CLOUDBASE_API_KEY! }
-    : readCosCredentials(env)
-  credentials()
-  return new CloudBaseMetadataStore({
-    envId,
-    endpoint: env.YUNBOX_CLOUDBASE_ENDPOINT || undefined,
-    collectionPrefix: env.YUNBOX_CLOUDBASE_COLLECTION_PREFIX || undefined,
-    credentials,
   })
 }
 

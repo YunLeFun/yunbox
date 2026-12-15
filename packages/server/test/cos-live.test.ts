@@ -15,8 +15,7 @@ import { runGitLfsWorkflow, WORKFLOW_REPOSITORY } from './lfs-workflow.ts'
  * Skipped unless `YUNBOX_COS_E2E=1`. It needs the variables documented in
  * `createCosStorageFromEnvironment`, writes objects under a random sub-prefix
  * of `YUNBOX_COS_PREFIX` (default `yunbox-e2e`) and deletes what it wrote.
- * Tokens are kept in a temporary local metadata store; the CloudBase store
- * has its own live test (`metadata-live.test.ts`).
+ * Tokens are kept in a temporary local metadata store.
  */
 describe.skipIf(process.env.YUNBOX_COS_E2E !== '1')('git LFS workflow on real COS', () => {
   it('pushes, clones, restores history and enforces tokens through presigned COS URLs', async () => {

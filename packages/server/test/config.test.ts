@@ -22,7 +22,6 @@ const cosEnvironment = {
   TENCENTCLOUD_SECRETID: SECRET_ID,
   TENCENTCLOUD_SECRETKEY: SECRET_KEY,
   TENCENTCLOUD_SESSIONTOKEN: SESSION_TOKEN,
-  YUNBOX_CLOUDBASE_ENV: 'yunbox-test-1a2b3c',
 }
 
 function configError(action: () => unknown): ConfigError {
@@ -63,7 +62,7 @@ describe('configuration', () => {
       host: '0.0.0.0',
       port: 9000,
       publicUrl: 'https://lfs.example.com',
-      storage: { kind: 'cos', storageDirectory: '/data', metadata: 'cloudbase', metadataDirectory: '/data/_yunbox/metadata' },
+      storage: { kind: 'cos', storageDirectory: '/data', metadata: 'local', metadataDirectory: '/data/_yunbox/metadata' },
     })
   })
 
@@ -110,31 +109,14 @@ describe('configuration', () => {
     expect(resolveStorageSettings({ storage: 'local' }, { YUNBOX_STORAGE: 'cos' }).kind).toBe('local')
   })
 
-  it('selects the metadata store, defaulting to CloudBase with COS and local files otherwise', () => {
-    expect(resolveStorageSettings({}, { YUNBOX_STORAGE: 'cos', ...cosEnvironment }).metadata).toBe('cloudbase')
-    const { YUNBOX_CLOUDBASE_ENV: _, ...withoutCloudBase } = cosEnvironment
-    expect(resolveStorageSettings({}, { YUNBOX_STORAGE: 'cos', YUNBOX_METADATA: 'local', ...withoutCloudBase }).metadata).toBe('local')
-    expect(resolveStorageSettings({ 'metadata': 'local', 'metadata-dir': '/cli-meta' }, { YUNBOX_METADATA: 'cloudbase', YUNBOX_METADATA_DIR: '/env-meta' }))
+  it('selects the metadata store directory for local metadata', () => {
+    expect(resolveStorageSettings({}, { YUNBOX_STORAGE: 'cos', ...cosEnvironment }).metadata).toBe('local')
+    expect(resolveStorageSettings({ 'metadata': 'local', 'metadata-dir': '/cli-meta' }, { YUNBOX_METADATA_DIR: '/env-meta' }))
       .toMatchObject({ metadata: 'local', metadataDirectory: '/cli-meta' })
     expect(resolveStorageSettings({}, { YUNBOX_METADATA_DIR: '/env-meta' }).metadataDirectory).toBe('/env-meta')
-    // A server API key can replace the Tencent Cloud keys for CloudBase alone.
-    expect(resolveStorageSettings({ metadata: 'cloudbase' }, { YUNBOX_CLOUDBASE_ENV: 'env-1', YUNBOX_CLOUDBASE_API_KEY: SECRET_KEY }).metadata).toBe('cloudbase')
 
     expect(configError(() => resolveStorageSettings({}, { YUNBOX_METADATA: 'redis' })).problems)
-      .toEqual(['metadata (from YUNBOX_METADATA) must be local or cloudbase'])
-    expect(configError(() => resolveStorageSettings({ metadata: 'cloudbase' }, {})).problems).toEqual([
-      'YUNBOX_CLOUDBASE_ENV must be set to use CloudBase metadata',
-      'TENCENTCLOUD_SECRETID and TENCENTCLOUD_SECRETKEY (or YUNBOX_CLOUDBASE_API_KEY) must be set to use CloudBase metadata',
-    ])
-    for (const [name, value] of [
-      ['YUNBOX_CLOUDBASE_ENV', `env ${SECRET_KEY}`],
-      ['YUNBOX_CLOUDBASE_ENDPOINT', `http://${SECRET_KEY}.example.com`],
-      ['YUNBOX_CLOUDBASE_COLLECTION_PREFIX', `${SECRET_KEY}`],
-    ] as const) {
-      const error = configError(() => resolveStorageSettings({ storage: 'cos' }, { ...cosEnvironment, [name]: value }))
-      expect(error.problems).toEqual([expect.stringMatching(/^CloudBase settings are invalid: /)])
-      expectNoSecrets(error.message)
-    }
+      .toEqual(['metadata (from YUNBOX_METADATA) must be local'])
   })
 
   it('reports every problem at once and names where each setting came from', () => {
@@ -166,7 +148,6 @@ describe('configuration', () => {
       'YUNBOX_COS_BUCKET must be set to use COS storage',
       'YUNBOX_COS_REGION must be set to use COS storage',
       'TENCENTCLOUD_SECRETID must be set to use COS storage',
-      'YUNBOX_CLOUDBASE_ENV must be set to use CloudBase metadata',
     ])
     expectNoSecrets(error.message)
 
@@ -219,7 +200,6 @@ describe('configuration', () => {
         'YUNBOX_COS_BUCKET must be set to use COS storage',
         'YUNBOX_COS_REGION must be set to use COS storage',
         'TENCENTCLOUD_SECRETID must be set to use COS storage',
-        'YUNBOX_CLOUDBASE_ENV must be set to use CloudBase metadata',
       ])
       expectNoSecrets((failure as Error).message)
       expect(lines).toEqual([])

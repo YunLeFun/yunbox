@@ -13,8 +13,6 @@ export type { LegacyTokenRecord, LegacyTokenSource, MigrateTokensOptions, Migrat
 export { LEGACY_TOKEN_DOCUMENT_NAME, migrateLegacyTokens, MIGRATION_ACTOR, parseLegacyTokenDocument } from './legacy-tokens.ts'
 export type { RequestLogEntry, RequestLogger } from './logging.ts'
 export { redactLogText } from './logging.ts'
-export type { CloudBaseCredentials, CloudBaseDocumentBackendOptions, CloudBaseSignatureInput } from './metadata-cloudbase.ts'
-export { CloudBaseDocumentBackend, CloudBaseMetadataStore, CloudBaseRequestError, signCloudBaseRequest } from './metadata-cloudbase.ts'
 export { LocalDocumentBackend, LocalMetadataStore } from './metadata-local.ts'
 export type {
   AuditDetail,
@@ -43,7 +41,6 @@ export {
   checkMetadataEnvironment,
   checkStorageEnvironment,
   configureStorage,
-  createCloudBaseMetadataFromEnvironment,
   createCosStorageFromEnvironment,
   REQUIRED_COS_ENVIRONMENT,
 } from './storage-config.ts'

@@ -1,21 +1,20 @@
-# 部署到 CloudBase 云托管
+# 服务端模式部署
 
-> 适用范围：G1 阶段 3（见 [goal.md](./goal.md)），G2 阶段 1 改为把元数据放在 CloudBase 文档数据库（见 [goal-g2.md](./goal-g2.md)）。日期：2026-10-17
-> 本文还没有在真实的 CloudBase 环境里走过一遍。标「**未核实**」的内容来自记忆或推断，没有在官方文档里找到原文，部署时要在控制台逐项确认，确认后把结论更新到本文和 [plan.md](./plan.md) 第 12 节。
+> 说明：YunBox 服务端已移除 CloudBase 文档数据库依赖，统一使用本地元数据存储（`YUNBOX_METADATA=local`、`YUNBOX_METADATA_DIR`）搭配 COS 对象存储或本地存储部署在容器平台。
 
 ## 架构
 
 ```text
-git-lfs ──HTTPS──▶ CloudBase 入口（TLS 终止，自定义域名）──HTTP──▶ 容器 yunbox-server（0.0.0.0:8080）
+git-lfs ──HTTPS──▶ 反向代理 / Ingress（TLS 终止，自定义域名）──HTTP──▶ 容器 yunbox-server（0.0.0.0:8080）
    │                                                                  │
    └────────── HTTPS 预签名 PUT / GET（素材直传，不经过服务端）──────▶ COS 私有 bucket ◀── HEAD / 标记对象
                                                                       │
-                                              CloudBase 文档数据库 ◀──┘ token、仓库授权、锁、审计日志（HTTP API）
+                                               本地元数据卷（_yunbox）◀┘ token、仓库授权、锁、审计日志
 ```
 
 - 服务端只处理 batch、verify 和健康检查，素材由 git-lfs 直接上传到 COS、从 COS 下载。
-- TLS 在 CloudBase 入口终止，容器内只有 HTTP。所有上传、下载和 verify 地址都基于 `YUNBOX_PUBLIC_URL` 生成，服务端不读取任何 `X-Forwarded-*` 头。
-- 元数据（token、仓库授权、文件锁、审计日志）存在同一个 CloudBase 环境的文档数据库里，每条记录一个文档；token 只保存 SHA-256 哈希。对象和已校验标记仍在 COS。
+- TLS 在网关/反向代理层终止，容器内提供 HTTP。所有上传、下载和 verify 地址都基于 `YUNBOX_PUBLIC_URL` 生成，服务端不读取任何 `X-Forwarded-*` 头。
+- 元数据（token、仓库授权、文件锁、审计日志）保存在本地持久化卷目录（`YUNBOX_METADATA_DIR`），每条记录一个文件；token 只保存 SHA-256 哈希。
 - 旧版本的 token 文档 `<prefix>/_yunbox/tokens.json` 不再读取，用 `yunbox-server token migrate` 迁移一次（见[第 8 步](#8-创建-token-并接入仓库)）。
 
 ## 已查证的平台约定
@@ -97,7 +96,7 @@ curl -s http://127.0.0.1:8080/_health
 | 环境变量 | 命令行参数 | 说明 |
 |---|---|---|
 | `YUNBOX_HOST` | `--host` | 监听地址。镜像默认 `0.0.0.0`，不在镜像里时默认 `127.0.0.1` |
-| `YUNBOX_PORT`，其次 `PORT` | `--port` | 监听端口，默认 8080。CloudBase 会设置 `PORT`，所以一般不用设置 `YUNBOX_PORT` |
+| `YUNBOX_PORT`，其次 `PORT` | `--port` | 监听端口，默认 8080 |
 | `YUNBOX_PUBLIC_URL` | `--public-url` | 客户端访问的 https origin，例如 `https://lfs.example.com`，不能带路径。监听在非回环地址时必填 |
 | `YUNBOX_STORAGE` | `--storage` | `cos` 或 `local`。镜像默认 `cos` |
 | `YUNBOX_STORAGE_DIR` | `--storage-dir` | `local` 存储的目录 |
@@ -107,12 +106,8 @@ curl -s http://127.0.0.1:8080/_health
 | `YUNBOX_COS_PREFIX` | — | 强烈建议设置，例如 `yunbox`。CAM 权限按这个前缀授予 |
 | `TENCENTCLOUD_SECRETID`、`TENCENTCLOUD_SECRETKEY` | — | 必填，最好由运行角色注入（见下文） |
 | `TENCENTCLOUD_SESSIONTOKEN` | — | 使用临时密钥时必填 |
-| `YUNBOX_METADATA` | `--metadata` | 元数据存储：`cloudbase` 或 `local`。COS 存储时默认 `cloudbase`，否则默认 `local` |
+| `YUNBOX_METADATA` | `--metadata` | 元数据存储：固定为 `local`（默认） |
 | `YUNBOX_METADATA_DIR` | `--metadata-dir` | `local` 元数据的目录，默认 `<storage-dir>/_yunbox/metadata` |
-| `YUNBOX_CLOUDBASE_ENV` | — | `cloudbase` 元数据必填，CloudBase 环境 ID |
-| `YUNBOX_CLOUDBASE_ENDPOINT` | — | 可选，HTTP API 的 origin，默认 `https://<环境 ID>.api.tcloudbasegateway.com`；国际站填 `https://<环境 ID>.api.intl.tcloudbasegateway.com` |
-| `YUNBOX_CLOUDBASE_COLLECTION_PREFIX` | — | 可选，集合名前缀，默认 `yunbox_` |
-| `YUNBOX_CLOUDBASE_API_KEY` | — | 可选。设置后用它（Bearer）访问数据库，不再用 `TENCENTCLOUD_*` 签名。长期密钥，只在运行角色不能访问数据库时临时使用 |
 
 启动日志会说明正在使用临时密钥还是长期密钥（只看 `TENCENTCLOUD_SESSIONTOKEN` 是否存在，不输出任何密钥）。看到 `long-term credentials` 说明没有用上运行角色。访问数据库用的是同一组 `TENCENTCLOUD_*` 密钥，每次请求前重新读取。
 
@@ -127,14 +122,9 @@ curl -s http://127.0.0.1:8080/_health
 3. 不要给 bucket 配置生命周期规则删除 `<prefix>/` 下的对象：已校验标记也在这里。
 4. 真实 COS 端到端测试另用一个前缀（例如 `yunbox-e2e`），最好用另一个 bucket，见[手动运行 COS E2E](#手动运行-cos-e2e)。
 
-### 2. 准备 CloudBase 文档数据库
+### 2. 准备本地元数据持久化目录
 
-在云托管所在的 CloudBase 环境里（控制台「文档型数据库」，字段名**未核实**）：
-
-1. 新建四个集合：`yunbox_tokens`、`yunbox_grants`、`yunbox_locks`、`yunbox_audit`（改了 `YUNBOX_CLOUDBASE_COLLECTION_PREFIX` 就用对应前缀）。服务端不会自动建集合，集合不存在时请求报 `DATABASE_COLLECTION_NOT_EXIST`。
-2. 集合权限设为最严格的一档（客户端不可读写）。只有服务端和管理命令访问这些集合，网页和小程序都不应该能读到 token 哈希。用密钥换取的 token 或 API Key 访问时是否绕过这些权限规则**未核实**，部署后用 `token list` 确认能读到数据。
-3. 开启数据库的自动备份（G2 阶段 5 会演练恢复；备份能力**未核实**）。
-4. 测试用另外四个集合（默认前缀 `yunbox_e2e_`），见[手动运行元数据测试](#手动运行-cloudbase-元数据测试)。
+为容器挂载持久化卷到 `YUNBOX_METADATA_DIR`（默认 `/data/_yunbox/metadata`），权限仅对运行用户 `node`（700/600）开放。
 
 ### 3. 费用告警
 
@@ -341,17 +331,3 @@ docker run --rm -e YUNBOX_STORAGE -e YUNBOX_COS_BUCKET -e YUNBOX_COS_REGION -e Y
 ```bash
 YUNBOX_COS_E2E=1 pnpm exec vitest run packages/server/test/cos-live.test.ts
 ```
-
-## 手动运行 CloudBase 元数据测试
-
-`packages/server/test/metadata-live.test.ts` 对真实的文档数据库跑一遍元数据契约测试（签发、吊销、并发修改授权、抢锁、审计日志），默认跳过，只在本机手动运行：
-
-1. 在测试环境（或生产环境）里另建四个集合 `yunbox_e2e_tokens`、`yunbox_e2e_grants`、`yunbox_e2e_locks`、`yunbox_e2e_audit`，只用于测试：每个用例前后都会清空它们。
-2. 准备只能读写这个环境数据库的密钥，在当前 shell 里设置 `TENCENTCLOUD_SECRETID`、`TENCENTCLOUD_SECRETKEY`（临时密钥再加 `TENCENTCLOUD_SESSIONTOKEN`），或者 `YUNBOX_CLOUDBASE_API_KEY`。
-3. 运行：
-
-   ```bash
-   YUNBOX_CLOUDBASE_E2E=1 YUNBOX_CLOUDBASE_ENV=<环境 ID> pnpm exec vitest run packages/server/test/metadata-live.test.ts
-   ```
-
-4. 通过后把日期和[文档数据库的访问方式](#文档数据库的访问方式)里各「未核实」项的结论写回本文和 plan.md 第 12 节；失败时根据报错里的 HTTP 状态和错误码（不含地址和密钥）判断是签名、权限还是接口行为的问题。
