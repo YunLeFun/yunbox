@@ -30,40 +30,6 @@ git-lfs ──HTTPS──▶ 反向代理 / Ingress（TLS 终止，自定义域�
 | 公网访问 | 默认开启并提供默认域名，可在「服务详情 → 服务设置」关闭；默认不做鉴权；默认域名只建议开发测试用，正式使用建议自定义域名 | [公网访问](https://docs.cloudbase.net/run/deploy/networking/public)、[自定义域名](https://docs.cloudbase.net/run/deploy/networking/custom-domains) |
 | 自定义域名 | 需要 SSL 证书；路由的「鉴权」和「路径透传」默认关闭 | [自定义域名](https://docs.cloudbase.net/run/deploy/networking/custom-domains) |
 
-### 文档数据库的访问方式
-
-服务端不用 CloudBase SDK，直接调用文档数据库的 HTTP API（查询日期 2026-10-17）：
-
-| 项目 | 结论 | 来源 |
-|---|---|---|
-| 地址 | `https://<环境 ID>.api.tcloudbasegateway.com/v1/database/instances/(default)/databases/(default)/`，国际站是 `api.intl.tcloudbasegateway.com` | [NoSQL RESTful API](https://docs.cloudbase.net/http-api/nosql/nosql-restful-api) |
-| 鉴权 | 文档数据库接口要求 `Authorization: Bearer <AccessToken>`。HTTP API 支持腾讯云签名 V3（TC3-HMAC-SHA256，服务名 `tcb`，CanonicalURI 填实际请求路径，签名串后面拼 `Timestamp=`，临时密钥再拼 `Token=`）；也可以直接用长期有效、管理员权限的 API Key 作 Bearer | [NoSQL RESTful API](https://docs.cloudbase.net/http-api/nosql/nosql-restful-api)、[腾讯云签名 V3 认证](https://docs.cloudbase.net/http-api/basic/tc3-auth)、[AccessToken](https://docs.cloudbase.net/http-api/basic/access-token) |
-| 服务端换取 AccessToken | 官方 `@cloudbase/node-sdk`（3.18.3）在服务端用密钥访问 HTTP API 时，先对 `POST /auth/v1/token/clientCredential`（请求体 `{"grant_type":"client_credentials"}`）做 TC3 签名（`@cloudbase/signature-nodejs`，`isCloudApi: true`），临时密钥同样拼 `Token=`；拿到 `access_token` 后，数据接口都用 `Bearer <access_token>`。返回格式 `{ token_type, access_token, expires_in }` | SDK 源码 `src/auth/index.ts`（`getClientCredential`）、`src/utils/tcbopenapicommonrequester.ts`；[获取或刷新 token](https://docs.cloudbase.net/http-api/auth/auth-grant-token) |
-| 用到的接口 | 插入 `POST .../collections/<集合>/documents`（`{ data: [...] }`）、按 id 查询 `GET .../documents/<id>`、条件查询 `GET .../documents?query=&offset=&limit=&order=`、条件更新 `PATCH .../documents`（`{ query, data: { $set }, multi, upsert }`，返回 `matched`）、条件删除 `POST .../documents/remove`（`{ query, multi }`，返回 `deleted`） | 文档页面附带的 OpenAPI 定义 |
-| 数据格式 | 请求体可以是普通 JSON（Relaxed EJSON），响应一律是 Strict EJSON（数字会变成 `{"$numberInt":"1"}`），服务端会转换回来 | 同上 |
-| 错误码 | 唯一索引冲突 `409 DATABASE_DUPLICATE_WRITE`，集合不存在 `404 DATABASE_COLLECTION_NOT_EXIST`，单个文档不存在 `404 DOCUMENT_NOT_FOUND` | 同上 |
-| 非管理员 | 条件删除对非管理员会自动加上 `_openid` 条件 | 同上 |
-
-服务端照搬 SDK 的鉴权方式：用 `TENCENTCLOUD_*` 密钥签名换取 AccessToken，缓存到过期前 5 分钟，密钥轮换（`SecretId` 或 `SessionToken` 变化）时重新换取，数据接口返回 401 时重新换取一次再重试。签名的部分只有这一个请求，形式和 SDK 完全一致：测试替身用官方 `@cloudbase/signature-nodejs` 重新计算签名，服务端算出的 `Authorization` 必须逐字相同。设置了 `YUNBOX_CLOUDBASE_API_KEY` 时直接用它作 Bearer，不换取 token。
-
-文档 `_id` 用 token id、用户名、锁路径的哈希或审计事件 id，靠插入时 `_id` 冲突实现「不存在才创建」（锁就是这样保证同一路径只有一把）；每个文档带一个随机 `etag` 字段，修改和删除都以 `{ _id, etag }` 为条件，按 `matched` / `deleted` 判断是否成功，没成功就重读重试。
-
-已经解决或不再依赖的几点（2026-10-17）：
-
-- **签名细节**：只有换取 token 的 POST 需要签名，没有 GET 查询串、路径编码和 `X-TC-Action` 的问题；签名和官方签名库逐字一致（见上）。
-- **临时密钥**：官方 SDK 用临时密钥换取 token 时就是拼 `Token=<SessionToken>`，服务端做法相同。
-- **自定义 `_id` 和重复错误码**：插入后核对返回的 `insertedIds` 是不是我们给的 `_id`，不是就报错（fail closed）；插入返回任何 409 时都重新读取这个 `_id`，存在就当作「已存在」，不依赖 `DATABASE_DUPLICATE_WRITE` 这个错误码。测试替身覆盖了换一个重复错误码、以及数据库不保留 `_id` 两种情况。
-- **每页上限**：服务端按实际返回的条数翻页，直到返回空页，和服务端的每页上限无关。
-
-仍然**未核实**，只能在真实环境里确认（阶段 0 用 `metadata-live.test.ts`，见[手动运行元数据测试](#手动运行-cloudbase-元数据测试)）：
-
-- 运行角色需要哪些 CAM 权限才能换取 token 和读写数据库，能否限定到单个环境（见[第 4 步](#4-cam-最小权限)）。如果运行角色不行，临时改用 `YUNBOX_CLOUDBASE_API_KEY`（长期有效的服务端 API Key，要定期轮换）。
-- 用密钥换取的 token 是否按管理员处理（不受集合安全规则限制、条件删除不自动加 `_openid`）。SDK 在服务端也用这个 token 访问数据模型和 MySQL，大概率是；如果不是，条件更新和删除会匹配不到文档，表现为 `token revoke` 报「no token matches」或授权修改报冲突，契约测试会失败。
-- 插入时能否自己指定字符串 `_id`。不能时插入会直接报错（服务端不会静默生成别的 id），锁就要改成在单独字段上建唯一索引。
-- 写入后立刻查询是否一定能读到（强一致）。如果有延迟 L，吊销时限变成 5 分钟加 L。
-
-**未核实**：服务绑定运行角色后，平台是否把临时密钥注入为 `TENCENTCLOUD_SECRETID`、`TENCENTCLOUD_SECRETKEY`、`TENCENTCLOUD_SESSIONTOKEN` 环境变量。云函数（SCF）是这样做的，云托管的文档里没有找到。没有注入时的做法见[运行角色与密钥](#5-运行角色与密钥)。
-
 ## 镜像
 
 仓库根目录的 [Dockerfile](../Dockerfile) 是多阶段构建：
@@ -297,7 +263,7 @@ docker run --rm -e YUNBOX_STORAGE -e YUNBOX_COS_BUCKET -e YUNBOX_COS_REGION -e Y
 
 - [ ] bucket 私有读写，CAM 策略的 COS 部分只含 4 个动作、资源限定在 `<prefix>/*`
 - [ ] 四个元数据集合已创建，客户端不可读写，已开启自动备份
-- [ ] 文档数据库的「未核实」项已在真实环境确认（`metadata-live.test.ts` 通过），结论写回本文
+- [ ] 已确认 [本地元数据目录](#2-准备本地元数据持久化目录) 挂载持久化卷，重启后仍可读取原有记录
 - [ ] 如果是从 G1 升级，已执行 `token migrate`，旧 token 能正常 push
 - [ ] 启动日志显示 `temporary credentials`（或已记录改用子账号密钥的原因和轮换计划）
 - [ ] `YUNBOX_PUBLIC_URL` 是 https 自定义域名，`http://` 不返回 200
