@@ -127,7 +127,7 @@ ${common}original="$common/hooks/${event}"
 if [ -x "$original" ] && [ "$(sed -n '2p' "$original")" = '# yunbox-pre-push-v1' ]; then
   exec "$original" "$@"
 fi
-input=$(mktemp "\${TMPDIR:-/tmp}/yunbox-pre-push.XXXXXX")
+${command.startsWith('WORKSTATION_YUNBOX_CHAIN=') ? '' : `if [ ! -x "$original" ]; then exec ${command}; fi\n`}input=$(mktemp "\${TMPDIR:-/tmp}/yunbox-pre-push.XXXXXX")
 trap 'rm -f "$input"' EXIT HUP INT TERM
 cat >"$input"
 ${command} <"$input" || exit $?

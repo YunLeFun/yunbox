@@ -51,6 +51,7 @@ describe('composed pre-push hook', () => {
     const { sandbox, repo, hook } = await fixture()
     expect((await runYunBox(sandbox, repo, ['hook', 'install'])).code).toBe(0)
     expect(await readFile(hook, 'utf8')).toContain(' --confirm')
+    expect(await readFile(hook, 'utf8')).not.toContain('mktemp')
     const status = JSON.parse((await runYunBox(sandbox, repo, ['hook', 'status', '--json'])).stdout)
     expect(status).toMatchObject({ version: 1, repository: true, hook: 'inspect', scope: 'repository', confirm: true, globalInstalled: false, ready: true })
     expect((await runYunBox(sandbox, repo, ['hook', 'install', '--no-confirm'])).code).toBe(0)

@@ -4,6 +4,11 @@ The command-line tool (the `yunbox` npm package) and the macOS app share one ver
 
 ## Unreleased
 
+### Changed
+
+- Push checks are faster when pushing many identical files, many revisions of one file, or multiple branches.
+- Routine incremental pushes spend less time in pre-push checks. Freeze windows, size limits, and confirmation rules still apply on every push.
+
 ## 0.1.13 - 2026-11-28
 
 ### Changed

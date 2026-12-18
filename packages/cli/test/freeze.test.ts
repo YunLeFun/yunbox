@@ -18,6 +18,21 @@ afterEach(async () => {
 })
 
 describe('push freeze windows', () => {
+  it('preserves repeated windows and multiline messages and fails closed on broken shared config', async () => {
+    const { sandbox, repo } = await fixture()
+    await git(sandbox, repo, 'config', '--add', 'yunbox.pushFreeze', '00:00-01:00')
+    await git(sandbox, repo, 'config', '--add', 'yunbox.pushFreeze', '24/7')
+    const message = '暂停推送\n请稍后再试'
+    await git(sandbox, repo, 'config', 'yunbox.pushFreezeMessage', message)
+    const check = () => runYunBox(sandbox, repo, ['inspect', '--push', '--stdin', '--json'])
+    const frozen = await check()
+    expect(frozen.code).toBe(1)
+    expect(JSON.parse(frozen.stdout).freeze.message).toBe(message)
+    await mkdir(join(repo, '.yunbox'))
+    await writeFile(join(repo, '.yunbox/config'), '[broken')
+    expect((await check()).code).toBe(2)
+  })
+
   it('sets, lists and clears windows in each scope', async () => {
     const { sandbox, repo } = await fixture()
     const set = await runYunBox(sandbox, repo, ['freeze', 'set', '10:00-12:00', '14:00~18:00', '--message', '联调时段'])

@@ -3,15 +3,16 @@ import type { CliContext } from '../context.ts'
 import { Buffer } from 'node:buffer'
 import { parseArgs } from 'node:util'
 import { recordBlockedPush } from '../blocked-pushes.ts'
-import { readConfirmMode } from '../confirm-policy.ts'
+import { parseConfirmMode } from '../confirm-policy.ts'
 import { askPush } from '../confirm.ts'
 import { checkFreeze, formatFreezeBlock, formatPauseEnd, readFreezeConfig, SCOPE_LABELS } from '../freeze.ts'
-import { inspectGit, InspectionError, refreshNewBranchBases, resolveInspectionRange } from '../inspect-git.ts'
+import { inspectConfig, inspectGit, InspectionError, refreshNewBranchBases, resolveInspectionRange } from '../inspect-git.ts'
 import { exceededReasons, formatInspection, inspectPush } from '../inspect.ts'
 import { describePush } from '../push-context.ts'
 import { recordPushHistory } from '../push-history.ts'
 import { terminalFor } from '../terminal.ts'
 import { readTransferSummary } from '../transfer-summary.ts'
+import { recordUsedRepository } from '../used-repositories.ts'
 
 export const inspectHelp = `用法：yunbox inspect --push [选项]
 
@@ -53,6 +54,7 @@ macOS 可选原生对话框或纯终端；Windows / Linux 使用控制终端。N
 /** CLI entry for the versioned push inspection contract. */
 export async function runInspect(context: CliContext, args: string[]): Promise<number> {
   const json = args.includes('--json')
+  let repositoryRoot: string | undefined
   try {
     const { values } = parseArgs({ args, options: {
       'push': { type: 'boolean' },
@@ -89,8 +91,12 @@ export async function runInspect(context: CliContext, args: string[]): Promise<n
     const top = Number(values.top ?? '10')
     if (!Number.isSafeInteger(top) || top < 1 || top > 100)
       throw new InspectionError('--top 必须是 1–100 的整数')
-    const root = await inspectGit(context, ['rev-parse', '--show-toplevel'])
+    const [root, settings] = await Promise.all([
+      inspectGit(context, ['rev-parse', '--show-toplevel']),
+      readPushSettings(context),
+    ])
     const repo = { ...context, cwd: root.output.toString('utf8').replace(/\r?\n$/, '') }
+    repositoryRoot = repo.cwd
     // --stdin means Git is pushing right now: a freeze window blocks before any size check.
     if (values.stdin) {
       let freeze
@@ -111,18 +117,17 @@ export async function runInspect(context: CliContext, args: string[]): Promise<n
         return 1
       }
     }
-    const confirmAlways = confirm && (values['confirm-always'] || (values['confirm-mode'] ?? await readConfirmMode(repo)) === 'always')
-    const [gitBytes, lfsBytes, fileBytes] = await Promise.all([
-      readLimit(repo, values['git-limit'], 'yunbox.inspectGitBytes', 900 * 1024),
-      readLimit(repo, values['lfs-limit'], 'yunbox.inspectLfsBytes', 100 * 1024 * 1024),
-      readLimit(repo, values['file-limit'], 'yunbox.inspectFileBytes', 10 * 1024 * 1024),
-    ])
-    const limits = { gitBytes, lfsBytes, fileBytes }
+    const confirmAlways = confirm && (values['confirm-always'] || (values['confirm-mode'] ?? parseConfirmMode(settings.get('yunbox.confirmMode'))) === 'always')
+    const limits = {
+      gitBytes: readLimit(values['git-limit'] ?? settings.get('yunbox.inspectGitBytes')?.trim(), 900 * 1024),
+      lfsBytes: readLimit(values['lfs-limit'] ?? settings.get('yunbox.inspectLfsBytes')?.trim(), 100 * 1024 * 1024),
+      fileBytes: readLimit(values['file-limit'] ?? settings.get('yunbox.inspectFileBytes')?.trim(), 10 * 1024 * 1024),
+    }
     const updates = values.stdin ? await readUpdates(context) : undefined
-    const range = await resolveInspectionRange(repo, { updates, base: values.base, head: values.head, remote: values.remote })
     // Destination labels and transfer settings are independent read-only queries.
+    const rangeQuery = resolveInspectionRange(repo, { updates, base: values.base, head: values.head, remote: values.remote })
     const [initialReport, display] = await Promise.all([
-      inspectPush(repo, range, limits),
+      rangeQuery.then(range => inspectPush(repo, range, limits)),
       json
         ? undefined
         : Promise.all([
@@ -130,6 +135,7 @@ export async function runInspect(context: CliContext, args: string[]): Promise<n
             readTransferSummary(repo),
           ]),
     ])
+    const range = await rangeQuery
     const gitExceeded = initialReport.git.exceedsLimit || initialReport.git.files.some(file => file.exceedsFileLimit)
     const refreshed = values.remote && gitExceeded ? await refreshNewBranchBases(repo, range, values.remote) : undefined
     const report = refreshed ? await inspectPush(repo, refreshed, limits) : initialReport
@@ -167,6 +173,10 @@ export async function runInspect(context: CliContext, args: string[]): Promise<n
       context.stderr.write(`推送检查失败：${message}\n`)
     return 2
   }
+  finally {
+    if (repositoryRoot)
+      await recordUsedRepository(context.env, { root: repositoryRoot, at: new Date().toISOString() })
+  }
 }
 
 /**
@@ -182,17 +192,15 @@ function formatReply(reply: PushAnswer | undefined): string {
     + `这是人工确认的结果：${reply.note ? '请按原因处理，' : ''}不要提高限额或用 --no-verify 绕过检查后重新推送。\n`
 }
 
-async function readLimit(context: CliContext, supplied: string | undefined, key: string, fallback: number): Promise<number> {
-  let value = supplied
-  if (value === undefined) {
-    // Config lookup is read-only; a missing setting uses the shared CLI default.
-    try {
-      value = (await inspectGit(context, ['config', '--get', key])).output.toString('utf8').trim()
-    }
-    catch {
-      return fallback
-    }
-  }
+async function readPushSettings(context: CliContext): Promise<Map<string, string>> {
+  const entries = await inspectConfig(context, ['yunbox.confirmMode', 'yunbox.inspectGitBytes', 'yunbox.inspectLfsBytes', 'yunbox.inspectFileBytes'])
+  // Like git config --get, the last value wins.
+  return new Map(entries.map(({ key, value }) => [key, value]))
+}
+
+function readLimit(value: string | undefined, fallback: number): number {
+  if (value === undefined)
+    return fallback
   const match = /^(\d+)([kmgb]|kib|mib|gib)?$/i.exec(value)
   const scale: Record<string, number> = { b: 1, k: 1024, kib: 1024, m: 1024 ** 2, mib: 1024 ** 2, g: 1024 ** 3, gib: 1024 ** 3 }
   const bytes = match ? Number(match[1]) * (scale[match[2]?.toLowerCase() ?? 'b'] ?? 1) : Number.NaN

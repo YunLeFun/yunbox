@@ -52,7 +52,8 @@ const COMMANDS: Record<string, (context: CliContext, args: string[]) => Promise<
 }
 
 /** Commands that act on the current repository; running one adds it to the record the macOS client reads. */
-const REPOSITORY_COMMANDS = new Set(['init', 'types', 'doctor', 'status', 'inspect', 'hook', 'freeze'])
+// inspect records its already resolved root directly to avoid a second rev-parse.
+const REPOSITORY_COMMANDS = new Set(['init', 'types', 'doctor', 'status', 'hook', 'freeze'])
 
 /**
  * Run the `yunbox` / `git-yunbox` command line and return the exit code.

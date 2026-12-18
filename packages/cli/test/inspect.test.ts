@@ -34,6 +34,29 @@ afterEach(async () => {
 })
 
 describe('push inspection', () => {
+  it('re-reads effective push limits on every hook invocation and excludes old payloads', async () => {
+    const { sandbox, repo } = await fixture()
+    const path = join(repo, 'asset.bin')
+    await writeFile(path, pointer(1000000000, 'old').text)
+    const base = await commit(sandbox, repo)
+    await writeFile(path, pointer(2048, 'new').text)
+    const tip = await commit(sandbox, repo)
+    const input = `refs/heads/main ${tip} refs/heads/main ${base}\n`
+    const check = () => runYunBox(sandbox, repo, ['inspect', '--push', '--stdin', '--json'], input)
+    await git(sandbox, repo, 'config', '--global', 'yunbox.inspectLfsBytes', '1k')
+    await git(sandbox, repo, 'config', '--local', 'yunbox.inspectLfsBytes', '2k')
+    const allowed = await check()
+    expect(allowed.code).toBe(0)
+    expect(JSON.parse(allowed.stdout)).toMatchObject({
+      changes: [{ beforeBytes: 1000000000, afterBytes: 2048 }],
+      lfs: { candidateCount: 1, candidateBytes: 2048 },
+    })
+    await git(sandbox, repo, 'config', '--unset', 'yunbox.inspectLfsBytes')
+    expect((await check()).code).toBe(1)
+    await git(sandbox, repo, 'config', 'yunbox.inspectGitBytes', 'invalid')
+    expect((await check()).code).toBe(2)
+  })
+
   it('works offline without an LFS service and returns versioned JSON', async () => {
     const { sandbox, repo } = await fixture()
     await writeFile(join(repo, 'small.txt'), 'hello\n')
@@ -48,6 +71,22 @@ describe('push inspection', () => {
     expect(report.git.files[0]).toMatchObject({ bytes: 6, paths: ['small.txt'] })
     expect(report.lfs).toMatchObject({ candidateCount: 0, candidateBytes: 0, uploadBytes: null, remoteChecked: false })
     expect(report.warnings.join(' ')).toContain('upstream')
+  })
+
+  it('keeps unique paths and versions when identical content reappears', async () => {
+    const { sandbox, repo } = await fixture()
+    const names = Array.from({ length: 100 }, (_, i) => `copy-${i}.txt`).sort()
+    await Promise.all(names.map(name => writeFile(join(repo, name), 'shared')))
+    await commit(sandbox, repo)
+    const first = join(repo, names[0]!)
+    await writeFile(first, 'changed')
+    await commit(sandbox, repo)
+    await writeFile(first, 'shared')
+    await commit(sandbox, repo)
+    const result = await runYunBox(sandbox, repo, ['inspect', '--push', '--json'])
+    const report = JSON.parse(result.stdout) as PushInspection
+    expect(report.git.files.find(file => file.bytes === 6)?.paths).toEqual(names)
+    expect(report.changes.find(change => change.path === names[0])).toMatchObject({ versions: 2, pushBytes: 13 })
   })
 
   it('separates Git bytes and LFS payloads and retains deleted historical versions', async () => {
@@ -200,14 +239,14 @@ describe('push inspection', () => {
   it('requires fetch for a missing remote tip, then reports only the incremental changes', async () => {
     const { sandbox, repo } = await fixture()
     await writeFile(join(repo, 'edited.txt'), 'before\n')
-    await commit(sandbox, repo)
+    const base = await commit(sandbox, repo)
     const remote = join(sandbox.root, 'remote')
     await git(sandbox, sandbox.root, 'clone', '-q', repo, remote)
     await writeFile(join(remote, 'remote.txt'), 'remote-only\n')
     const remoteTip = await commit(sandbox, remote)
     await writeFile(join(repo, 'edited.txt'), 'after\n')
     const tip = await commit(sandbox, repo)
-    const input = `refs/heads/main ${tip} refs/heads/main ${remoteTip}\n`
+    const input = `refs/heads/other ${tip} refs/heads/other ${base}\nrefs/heads/main ${tip} refs/heads/main ${remoteTip}\n`
     const refs = await git(sandbox, repo, 'show-ref')
     const missing = await runYunBox(sandbox, repo, ['inspect', '--push', '--stdin', '--remote', remote, '--json'], input)
     expect(missing.code).toBe(2)

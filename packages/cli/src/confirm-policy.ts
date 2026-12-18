@@ -4,7 +4,11 @@ import { InspectionError } from './inspect-git.ts'
 
 /** When an enabled confirmation hook asks: by default only for exceeded budgets. */
 export async function readConfirmMode(context: CliContext): Promise<'exceeded' | 'always'> {
-  const value = await readGitConfig(context, 'yunbox.confirmMode')
+  return parseConfirmMode(await readGitConfig(context, 'yunbox.confirmMode'))
+}
+
+/** Validate the effective confirmation policy from Git config. */
+export function parseConfirmMode(value: string | undefined): 'exceeded' | 'always' {
   if (value === undefined || value === 'exceeded')
     return 'exceeded'
   if (value === 'always')

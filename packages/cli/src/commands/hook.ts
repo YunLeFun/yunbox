@@ -101,10 +101,15 @@ export async function runHook(context: CliContext, args: string[]): Promise<numb
   const hadOriginal = state?.hadOriginal ?? Boolean(hookFile)
   const originalFile = state ? backupFile : hookFile
   const originalExecutable = originalFile !== undefined && isExecutableMode(originalFile.mode)
-  const wrapper = `#!/bin/sh
+  const header = `#!/bin/sh
 ${MARKER}
 set -eu
-input=$(mktemp "\${TMPDIR:-/tmp}/yunbox-pre-push.XXXXXX")
+`
+  // Only a second consumer needs replayable stdin. Keep custom guards on the
+  // original file-based contract even when they do not consume the whole input.
+  const wrapper = !originalExecutable && !values.guard
+    ? `${header}exec ${command}\n`
+    : `${header}input=$(mktemp "\${TMPDIR:-/tmp}/yunbox-pre-push.XXXXXX")
 trap 'rm -f "$input"' EXIT HUP INT TERM
 cat >"$input"
 ${command} <"$input" || exit $?

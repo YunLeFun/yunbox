@@ -23,7 +23,30 @@ export async function inspectGit(context: CliContext, args: string[], input = ''
   return runInspectionGit(context, args, { input, packCap, signal })
 }
 
-function runInspectionGit(context: CliContext, args: string[], { input = '', packCap, signal, tracePackets }: { input?: string, packCap?: number, signal?: AbortSignal, tracePackets?: boolean }): Promise<GitInspectionResult> {
+/** Read selected YunBox keys with Git's scope and precedence, including repeated values. */
+export async function inspectConfig(context: CliContext, keys: string[], file?: string): Promise<{ scope: string, key: string, value: string }[]> {
+  const names = new Map(keys.map(key => [key.toLowerCase(), key]))
+  const pattern = `^(${[...names.keys()].map(key => key.replaceAll('.', '[.]')).join('|')})$`
+  const args = ['config', ...(file ? ['--file', file] : []), '--null', '--show-scope', '--get-regexp', pattern]
+  // Exit 1 with no output means no settings matched.
+  const { output } = await runInspectionGit(context, args, { allowNoMatch: true })
+  // scope NUL key LF value NUL. Values can contain tabs and newlines.
+  const fields = output.toString('utf8').split('\0')
+  if (fields.pop() !== '' || fields.length % 2)
+    throw new InspectionError('无法解析推送检查配置')
+  const entries = []
+  for (let i = 0; i < fields.length; i += 2) {
+    const record = fields[i + 1]!
+    const split = record.indexOf('\n')
+    const key = names.get(split < 0 ? record : record.slice(0, split))
+    if (!key)
+      throw new InspectionError('无法解析推送检查配置')
+    entries.push({ scope: file ? 'shared' : fields[i]!, key, value: split < 0 ? '' : record.slice(split + 1) })
+  }
+  return entries
+}
+
+function runInspectionGit(context: CliContext, args: string[], { input = '', packCap, signal, tracePackets, allowNoMatch }: { input?: string, packCap?: number, signal?: AbortSignal, tracePackets?: boolean, allowNoMatch?: boolean }): Promise<GitInspectionResult> {
   return new Promise((resolve, reject) => {
     const child = spawn('git', args, {
       cwd: context.cwd,
@@ -81,7 +104,7 @@ function runInspectionGit(context: CliContext, args: string[], { input = '', pac
     })
     child.on('close', (code) => {
       clearTimeout(timer)
-      if (failure || (!capped && code !== 0))
+      if (failure || (!capped && code !== 0 && !(allowNoMatch && code === 1 && bytes === 0)))
         reject(new InspectionError(failure ?? 'Git 对象检查失败，请确认引用有效且本地历史完整（必要时先 fetch）'))
       else
         resolve({ output: Buffer.concat(chunks), bytes, complete: !capped })
@@ -120,10 +143,10 @@ export async function resolveInspectionRange(context: CliContext, options: { upd
         createsBranch ||= remoteRef.startsWith('refs/heads/')
         continue
       }
-      if (!(await localObjects(context, [remote])).length)
-        throw new InspectionError('远端基准提交不在本地，无法可靠计算增量上传量和文件状态。请先运行 git fetch，再重试推送检查。')
       bases.add(remote)
     }
+    if ((await localObjects(context, [...bases])).length !== bases.size)
+      throw new InspectionError('远端基准提交不在本地，无法可靠计算增量上传量和文件状态。请先运行 git fetch，再重试推送检查。')
   }
   else {
     tips.add(await resolveObject(context, options.head ?? 'HEAD'))
@@ -147,11 +170,12 @@ export async function resolveInspectionRange(context: CliContext, options: { upd
   if (firstTip && discoverRemote && options.remote !== undefined) {
     try {
       const advertised = await readPushAdvertisement(context, options.remote, firstTip)
-      const known = new Set(await localObjects(context, advertised))
-      if (known.size < advertised.length) {
+      const unchecked = advertised.filter(oid => !bases.has(oid))
+      const known = new Set(await localObjects(context, unchecked))
+      if (known.size < unchecked.length) {
         warnings.push(missingPushBaseWarning)
         if (createsBranch)
-          missingNewBranchBases = advertised.filter(oid => !known.has(oid))
+          missingNewBranchBases = unchecked.filter(oid => !known.has(oid))
       }
       for (const oid of known)
         bases.add(oid)

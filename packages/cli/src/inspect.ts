@@ -108,20 +108,41 @@ export async function inspectPush(context: CliContext, range: InspectionRange, l
   const gitQuery = readBlobs(context, range.git)
   const sameRange = range.git.join('\n') === range.lfs.join('\n')
   const historyQuery = readHistory(context, range.git)
-  const [gitBlobs, lfsBlobs, history, lfsHistory, pack] = await Promise.all([
+  // Read pre-push versions while rev-list sizes the new objects. They share one
+  // pointer scan, but only objects in the pushed ranges count towards budgets.
+  const previousQuery = historyQuery.then(({ events }) => {
+    const before = new Set<string>()
+    for (const list of events.values()) {
+      if (list[0]!.before)
+        before.add(list[0]!.before)
+    }
+    return readKnownBlobs(context, [...before])
+  })
+  const [gitBlobs, lfsBlobs, history, lfsHistory, previous, pack] = await Promise.all([
     gitQuery,
     sameRange ? gitQuery : readBlobs(context, range.lfs),
     historyQuery,
     sameRange ? historyQuery : readHistory(context, range.lfs),
+    previousQuery,
     range.git.length
       ? inspectGit(context, ['pack-objects', '--revs', '--stdout', '--thin', '--delta-base-offset', '-q'], revisions(range.git), packCapBytes)
       : { bytes: 0, complete: true },
   ])
-  const allBlobs = new Map([...gitBlobs, ...lfsBlobs].map(blob => [blob.oid, blob]))
+  const allBlobs = new Map([...previous, ...gitBlobs, ...lfsBlobs].map(blob => [blob.oid, blob]))
   const pointers = await readPointers(context, [...allBlobs.values()])
-  const paths = new Map(lfsHistory.paths)
-  for (const [oid, names] of history.paths)
-    paths.set(oid, [...new Set([...(paths.get(oid) ?? []), ...names])])
+  const paths = lfsHistory.paths
+  if (!sameRange) {
+    for (const [oid, names] of history.paths) {
+      const existing = paths.get(oid)
+      if (existing) {
+        for (const name of names)
+          existing.add(name)
+      }
+      else {
+        paths.set(oid, names)
+      }
+    }
+  }
   const warnings = [...range.warnings]
   if (range.git.some(rev => rev.startsWith('^')) && pack.bytes > limits.gitBytes) {
     try {
@@ -146,9 +167,9 @@ export async function inspectPush(context: CliContext, range: InspectionRange, l
       // Ignore on older Git builds that do not recognize --no-sparse.
     }
   }
-  if (allBlobs.size && paths.size === 0)
+  if ((gitBlobs.length || lfsBlobs.length) && paths.size === 0)
     warnings.push('无法确定文件路径，报告以对象 ID 标识内容')
-  const gitFiles = gitBlobs.filter(blob => !pointers.has(blob.oid)).map(blob => fileEntry(blob, paths.get(blob.oid) ?? [], limits.fileBytes))
+  const gitFiles = gitBlobs.filter(blob => !pointers.has(blob.oid)).map(blob => fileEntry(blob, [...(paths.get(blob.oid) ?? [])], limits.fileBytes))
   const lfsFiles = new Map<string, InspectionFile>()
   let pointerBytes = 0
   for (const blob of gitBlobs) {
@@ -382,8 +403,8 @@ interface PathEvent {
   after?: string
 }
 
-async function readHistory(context: CliContext, range: string[]): Promise<{ paths: Map<string, string[]>, events: Map<string, PathEvent[]> }> {
-  const paths = new Map<string, string[]>()
+async function readHistory(context: CliContext, range: string[]): Promise<{ paths: Map<string, Set<string>>, events: Map<string, PathEvent[]> }> {
+  const paths = new Map<string, Set<string>>()
   const events = new Map<string, PathEvent[]>()
   if (!range.length)
     return { paths, events }
@@ -399,10 +420,20 @@ async function readHistory(context: CliContext, range: string[]): Promise<{ path
     const path = tokens[++i]!
     // Mode 000000 is an absent path and 160000 a submodule commit: neither is file content.
     const event = { before: blobMode(beforeMode) ? before : undefined, after: blobMode(afterMode) ? after : undefined }
-    if (event.after)
-      paths.set(event.after, [...new Set([...(paths.get(event.after) ?? []), path])])
-    if (event.before || event.after)
-      events.set(path, [...(events.get(path) ?? []), event])
+    if (event.after) {
+      const names = paths.get(event.after)
+      if (names)
+        names.add(path)
+      else
+        paths.set(event.after, new Set([path]))
+    }
+    if (event.before || event.after) {
+      const list = events.get(path)
+      if (list)
+        list.push(event)
+      else
+        events.set(path, [event])
+    }
   }
   return { paths, events }
 }

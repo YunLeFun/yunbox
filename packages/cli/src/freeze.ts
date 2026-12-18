@@ -1,7 +1,7 @@
 import type { CliContext } from './context.ts'
 import { join } from 'node:path'
 import { LOCATION_FILE } from './cos/location.ts'
-import { runGit } from './git.ts'
+import { inspectConfig } from './inspect-git.ts'
 
 /**
  * Multi-valued Git config key: each value is one freeze rule set in the
@@ -379,19 +379,11 @@ export function formatFreezeBlock(check: FreezeCheck): string {
 export async function readFreezeConfig(context: CliContext, root: string | undefined): Promise<FreezeConfig> {
   const config: FreezeConfig = { windows: [], messages: {}, timeZones: {}, pauses: {} }
   const keys = [FREEZE_KEY, FREEZE_MESSAGE_KEY, FREEZE_TIME_ZONE_KEY, FREEZE_PAUSE_KEY]
-  const entries: { scope: FreezeScope, key: string, value: string }[] = []
-  // Independent lookups run together; flattening preserves shared/key/scope order.
   const groups = await Promise.all([
-    ...(root === undefined
-      ? []
-      : keys.map(async key => (await readAll(context, ['--file', join(root, LOCATION_FILE), '--get-all', key]))
-          .map(value => ({ scope: 'shared' as const, key, value })))),
-    ...keys.map(async key => (await readAll(context, ['--show-scope', '--get-all', key])).map((line) => {
-      const tab = line.indexOf('\t')
-      return { scope: line.slice(0, tab) as FreezeScope, key, value: line.slice(tab + 1) }
-    })),
+    root === undefined ? [] : inspectConfig(context, keys, join(root, LOCATION_FILE)),
+    inspectConfig(context, keys),
   ])
-  entries.push(...groups.flat())
+  const entries = groups.flat() as { scope: FreezeScope, key: string, value: string }[]
   for (const { scope, key, value } of entries) {
     const label = `${SCOPE_LABELS[scope] ?? scope} 的 ${key}`
     // Like `git config --get`, the last message or zone of a scope wins.
@@ -471,14 +463,6 @@ function toClock(clock: WallClock): FreezeClock {
 /** `周一` … `周日` for a JSON weekday name. */
 export function weekdayLabel(weekday: string): string {
   return CHINESE_DAYS[WEEKDAYS.indexOf(weekday as typeof WEEKDAYS[number])]!
-}
-
-async function readAll(context: CliContext, args: string[]): Promise<string[]> {
-  const result = await runGit(context, ['config', ...args])
-  // Exit 1 means the key (or the file) is absent.
-  if (result.code !== 0)
-    return []
-  return result.stdout.split(/\r?\n/).filter(line => line !== '')
 }
 
 function parseRule(rule: string, text: string): FreezeRule {
