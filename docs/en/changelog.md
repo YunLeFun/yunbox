@@ -4,6 +4,8 @@ The command-line tool (the `yunbox` npm package) and the macOS app share one ver
 
 ## Unreleased
 
+## 0.1.14 - 2026-12-19
+
 ### Changed
 
 - Push checks are faster when pushing many identical files, many revisions of one file, or multiple branches.
