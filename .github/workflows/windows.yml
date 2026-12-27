@@ -45,3 +45,28 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: pnpm exec vitest run packages/core packages/cli
+
+  windows-client:
+    name: Build and test Windows client
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Configure git-lfs
+        run: git lfs install --skip-repo
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -r --filter '!@yunbox/docs' run build
+      - run: dotnet build apps/windows/YunBox.sln -p:Platform=x64 -c Debug --nologo
+      - run: dotnet test apps/windows/tests/YunBox.Core.Tests/YunBox.Core.Tests.csproj --nologo --verbosity minimal
