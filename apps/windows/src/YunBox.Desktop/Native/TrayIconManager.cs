@@ -47,6 +47,7 @@ public sealed class TrayIconManager : IDisposable
     private bool _disposed;
 
     public event Action? LeftClicked;
+    public event Action<int, int>? RightClicked;
     public event Action? OpenMainRequested;
     public event Action? RefreshRequested;
     public event Action? EditFreezeRequested;
@@ -140,7 +141,15 @@ public sealed class TrayIconManager : IDisposable
             }
             if (eventId is WM_RBUTTONUP or WM_CONTEXTMENU)
             {
-                ShowContextMenu();
+                if (RightClicked is { } handler)
+                {
+                    GetCursorPos(out var pt);
+                    handler.Invoke(pt.X, pt.Y);
+                }
+                else
+                {
+                    ShowContextMenu();
+                }
                 return IntPtr.Zero;
             }
         }

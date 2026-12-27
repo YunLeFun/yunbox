@@ -61,15 +61,11 @@ public sealed class PushHistoryWindow : Window
 
         var clearBtn = UiHelpers.IconTextButton("\uE74D", Strings.Get("清理历史", "Clear"), compact: true);
         var flyout = new MenuFlyout();
-        var clearCurrent = new MenuFlyoutItem { Text = Strings.Get("清理当前项目历史…", "Clear selected project…") };
-        clearCurrent.Click += async (_, _) =>
+        flyout.Items.Add(UiHelpers.CreateMenuItem(Strings.Get("清理当前项目历史…", "Clear selected project…"), "\uE74D", () =>
         {
-            if (_vm.SelectedProject is not null) await ConfirmAndClearAsync(_vm.SelectedProject);
-        };
-        var clearAll = new MenuFlyoutItem { Text = Strings.Get("清理全部历史…", "Clear all history…") };
-        clearAll.Click += async (_, _) => await ConfirmAndClearAsync(null);
-        flyout.Items.Add(clearCurrent);
-        flyout.Items.Add(clearAll);
+            if (_vm.SelectedProject is not null) _ = ConfirmAndClearAsync(_vm.SelectedProject);
+        }));
+        flyout.Items.Add(UiHelpers.CreateMenuItem(Strings.Get("清理全部历史…", "Clear all history…"), "\uE74D", () => _ = ConfirmAndClearAsync(null)));
         clearBtn.Flyout = flyout;
         right.Children.Add(clearBtn);
 

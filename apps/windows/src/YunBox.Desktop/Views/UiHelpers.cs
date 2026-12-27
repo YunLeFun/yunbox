@@ -1,10 +1,13 @@
 using System.Diagnostics;
+using System.Reflection;
 using Microsoft.UI;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
 using Windows.ApplicationModel.DataTransfer;
+using Windows.Foundation;
 using Windows.Storage.Pickers;
 using Windows.UI;
 using WinRT.Interop;
@@ -221,17 +224,196 @@ public static class UiHelpers
             : local.ToString("MM-dd HH:mm");
     }
 
+    public static string AppVersionLabel
+    {
+        get
+        {
+            var asm = typeof(UiHelpers).Assembly;
+            var info = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+            if (!string.IsNullOrWhiteSpace(info))
+            {
+                var plusIdx = info.IndexOf('+');
+                var clean = plusIdx >= 0 ? info[..plusIdx] : info;
+                if (!string.IsNullOrWhiteSpace(clean))
+                    return clean.Trim();
+            }
+            var ver = asm.GetName().Version;
+            return ver is not null ? $"{ver.Major}.{ver.Minor}.{Math.Max(0, ver.Build)}" : "0.1.14";
+        }
+    }
+
+    public static void ApplyButtonStyle(Button button, string styleKey)
+    {
+        if (Application.Current.Resources.TryGetValue(styleKey, out var value) && value is Style style)
+            button.Style = style;
+    }
+
+    public static string FileGlyph(string path, FileKind kind)
+    {
+        var ext = System.IO.Path.GetExtension(path).ToLowerInvariant();
+        return ext switch
+        {
+            ".png" or ".jpg" or ".jpeg" or ".webp" or ".gif" or ".bmp" or ".svg" or ".psd" or ".avif" => "\uE91B",
+            ".mp4" or ".mov" or ".webm" or ".mkv" or ".avi" => "\uE714",
+            ".mp3" or ".wav" or ".flac" or ".ogg" or ".m4a" => "\uE8D6",
+            ".zip" or ".7z" or ".tar" or ".gz" or ".rar" => "\uF012",
+            ".ttf" or ".otf" or ".woff" or ".woff2" => "\uE8D2",
+            ".md" or ".txt" or ".pdf" or ".docx" => "\uE8A5",
+            ".cs" or ".ts" or ".tsx" or ".js" or ".mjs" or ".vue" or ".json" or ".yml" or ".yaml" or ".xml" or ".xaml" or ".swift" or ".py" or ".rs" or ".go" => "\uE943",
+            _ => kind == FileKind.Lfs ? "\uE7B8" : "\uE7C3",
+        };
+    }
+
+    public static MenuFlyoutItem CreateMenuItem(
+        string text,
+        string? glyph,
+        Action onClick,
+        string? shortcut = null,
+        IconElement? customIcon = null,
+        bool isEnabled = true)
+    {
+        var item = new MenuFlyoutItem
+        {
+            Text = text,
+            IsEnabled = isEnabled,
+        };
+        if (customIcon is not null)
+            item.Icon = customIcon;
+        else if (!string.IsNullOrEmpty(glyph))
+            item.Icon = new FontIcon { Glyph = glyph };
+        if (!string.IsNullOrEmpty(shortcut))
+            item.KeyboardAcceleratorTextOverride = shortcut;
+        item.Click += (_, _) => onClick();
+        return item;
+    }
+
+    public static ToggleMenuFlyoutItem CreateToggleMenuItem(
+        string text,
+        bool isChecked,
+        Action onClick,
+        string? glyph = null)
+    {
+        var item = new ToggleMenuFlyoutItem
+        {
+            Text = text,
+            IsChecked = isChecked,
+        };
+        if (!string.IsNullOrEmpty(glyph))
+            item.Icon = new FontIcon { Glyph = glyph };
+        item.Click += (_, _) => onClick();
+        return item;
+    }
+
+    public static MenuFlyoutSubItem CreateSubMenu(
+        string text,
+        string? glyph = null,
+        IconElement? customIcon = null)
+    {
+        var sub = new MenuFlyoutSubItem { Text = text };
+        if (customIcon is not null)
+            sub.Icon = customIcon;
+        else if (!string.IsNullOrEmpty(glyph))
+            sub.Icon = new FontIcon { Glyph = glyph };
+        return sub;
+    }
+
+    public static PathGeometry BuildYunBoxPathGeometry(double scale = 1.0)
+    {
+        var geometry = new PathGeometry { FillRule = FillRule.EvenOdd };
+
+        // Lid: M8 13 H56 V21 H8 Z
+        var lid = new PathFigure { StartPoint = new Point(8 * scale, 13 * scale), IsClosed = true, IsFilled = true };
+        lid.Segments.Add(new LineSegment { Point = new Point(56 * scale, 13 * scale) });
+        lid.Segments.Add(new LineSegment { Point = new Point(56 * scale, 21 * scale) });
+        lid.Segments.Add(new LineSegment { Point = new Point(8 * scale, 21 * scale) });
+        geometry.Figures.Add(lid);
+
+        // Box body: M11 25 H53 V53 H11 Z
+        var body = new PathFigure { StartPoint = new Point(11 * scale, 25 * scale), IsClosed = true, IsFilled = true };
+        body.Segments.Add(new LineSegment { Point = new Point(53 * scale, 25 * scale) });
+        body.Segments.Add(new LineSegment { Point = new Point(53 * scale, 53 * scale) });
+        body.Segments.Add(new LineSegment { Point = new Point(11 * scale, 53 * scale) });
+        geometry.Figures.Add(body);
+
+        // Triangle cut-out: M22.6 33.6 L28.6 44 L16.6 44 Z
+        var tri = new PathFigure { StartPoint = new Point(22.6 * scale, 33.6 * scale), IsClosed = true, IsFilled = true };
+        tri.Segments.Add(new LineSegment { Point = new Point(28.6 * scale, 44 * scale) });
+        tri.Segments.Add(new LineSegment { Point = new Point(16.6 * scale, 44 * scale) });
+        geometry.Figures.Add(tri);
+
+        // Circle cut-out: center (41.6, 39.0), radius 5.6
+        var r = 5.6 * scale;
+        var circle = new PathFigure { StartPoint = new Point(41.6 * scale, 33.4 * scale), IsClosed = true, IsFilled = true };
+        circle.Segments.Add(new ArcSegment
+        {
+            Point = new Point(41.6 * scale, 44.6 * scale),
+            Size = new Size(r, r),
+            SweepDirection = SweepDirection.Clockwise,
+            IsLargeArc = false,
+        });
+        circle.Segments.Add(new ArcSegment
+        {
+            Point = new Point(41.6 * scale, 33.4 * scale),
+            Size = new Size(r, r),
+            SweepDirection = SweepDirection.Clockwise,
+            IsLargeArc = false,
+        });
+        geometry.Figures.Add(circle);
+
+        return geometry;
+    }
+
+    public static FrameworkElement CreateBrandGlyph(double size = 16, Brush? foreground = null)
+    {
+        var canvas = new Canvas { Width = 64, Height = 64 };
+        canvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
+        {
+            Data = BuildYunBoxPathGeometry(1.0),
+            Fill = foreground ?? ResourceBrush("TextFillColorPrimaryBrush", Colors.White),
+        });
+        return new Viewbox
+        {
+            Width = size,
+            Height = size,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Child = canvas,
+        };
+    }
+
+    public static PathIcon CreateBrandPathIcon(Brush? foreground = null)
+    {
+        var icon = new PathIcon { Data = BuildYunBoxPathGeometry(0.25) };
+        if (foreground is not null)
+            icon.Foreground = foreground;
+        return icon;
+    }
+
     public static FrameworkElement CreateBrandMark(double size = 20)
     {
+        var canvas = new Canvas { Width = 64, Height = 64 };
+        canvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
+        {
+            Data = BuildYunBoxPathGeometry(1.0),
+            Fill = new SolidColorBrush(Colors.White),
+        });
+        var viewbox = new Viewbox
+        {
+            Stretch = Stretch.Uniform,
+            Child = canvas,
+        };
+
         var grid = new Grid
         {
             Width = size,
             Height = size,
-            CornerRadius = new CornerRadius(size * 0.22),
+            CornerRadius = new CornerRadius(Math.Round(size * 0.22)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(52, 255, 255, 255)),
+            BorderThickness = new Thickness(1),
             Background = new LinearGradientBrush
             {
-                StartPoint = new Windows.Foundation.Point(0.5, 0),
-                EndPoint = new Windows.Foundation.Point(0.5, 1),
+                StartPoint = new Point(0.5, 0),
+                EndPoint = new Point(0.5, 1),
                 GradientStops =
                 {
                     new GradientStop { Color = Color.FromArgb(255, 0x55, 0xAA, 0xFF), Offset = 0 },
@@ -239,14 +421,7 @@ public static class UiHelpers
                 },
             },
         };
-        grid.Children.Add(new FontIcon
-        {
-            Glyph = "\uE7B8",
-            FontSize = size * 0.6,
-            Foreground = new SolidColorBrush(Colors.White),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-        });
+        grid.Children.Add(viewbox);
         return grid;
     }
 }

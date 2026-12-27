@@ -55,9 +55,15 @@ public sealed class ConfirmPushWindow : Window
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         var exceeded = payload.Report.Status == "exceeded";
-        header.Children.Add(UiHelpers.Icon(exceeded ? "\uE7BA" : "\uE9CE", 32, exceeded ? UiHelpers.WarningBrush : UiHelpers.AccentBrush));
-        var titleStack = new StackPanel { Spacing = 3 };
-        titleStack.Children.Add(new TextBlock { Text = payload.Title, FontSize = 18, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+        header.Children.Add(UiHelpers.CreateBrandMark(36));
+        var titleStack = new StackPanel { Spacing = 4 };
+        var titleLine = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        titleLine.Children.Add(new TextBlock { Text = payload.Title, FontSize = 18, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
+        titleLine.Children.Add(UiHelpers.CreateBadge(
+            exceeded ? Strings.Get("超过预算", "Over Budget") : Strings.Get("推送确认", "Push Check"),
+            exceeded ? Color.FromArgb(255, 0xD9, 0x77, 0x06) : Color.FromArgb(255, 0x25, 0x63, 0xEB),
+            10));
+        titleStack.Children.Add(titleLine);
         titleStack.Children.Add(new TextBlock { Text = payload.Info, FontSize = 12, Foreground = UiHelpers.SecondaryTextBrush, TextWrapping = TextWrapping.Wrap });
         Grid.SetColumn(titleStack, 1);
         header.Children.Add(titleStack);
@@ -147,7 +153,10 @@ public sealed class ConfirmPushWindow : Window
             expBtn.Click += (_, _) => UiHelpers.RevealInExplorer(_payload.PushRoot);
             panel.Children.Add(expBtn);
 
-            var openApp = UiHelpers.IconTextButton("\uE8A7", Strings.Get("在 YunBox 中查看", "Open in YunBox"), compact: true);
+            var openAppPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            openAppPanel.Children.Add(UiHelpers.CreateBrandGlyph(13));
+            openAppPanel.Children.Add(new TextBlock { Text = Strings.Get("在 YunBox 中查看", "Open in YunBox"), VerticalAlignment = VerticalAlignment.Center, FontSize = 12 });
+            var openApp = new Button { Content = openAppPanel, Padding = new Thickness(8, 4, 8, 4) };
             openApp.Click += (_, _) =>
             {
                 try
@@ -215,7 +224,8 @@ public sealed class ConfirmPushWindow : Window
         stack.Children.Add(new TextBlock
         {
             Text = $"{display} / {ByteFormatter.Format(limit)}",
-            FontSize = 14,
+            FontFamily = UiHelpers.MonoFont,
+            FontSize = 13,
             FontWeight = FontWeights.SemiBold,
             Foreground = over ? UiHelpers.DangerBrush : null,
         });

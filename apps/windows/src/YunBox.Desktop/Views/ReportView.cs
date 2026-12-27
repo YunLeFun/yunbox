@@ -60,9 +60,11 @@ public sealed class ReportView : Grid
         foreach (var (id, btn) in _kindButtons)
         {
             var active = _vm.KindFilter == id;
-            btn.Background = active ? new SolidColorBrush(Color.FromArgb(36, 0x25, 0x63, 0xEB)) : UiHelpers.SubtleBgBrush;
-            btn.BorderBrush = active ? UiHelpers.AccentBrush : UiHelpers.CardStrokeBrush;
-            btn.Foreground = active ? UiHelpers.AccentBrush : null;
+            btn.Background = active ? UiHelpers.ResourceBrush("ControlFillColorDefaultBrush", Color.FromArgb(40, 255, 255, 255)) : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            btn.BorderBrush = active ? UiHelpers.CardStrokeBrush : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            btn.BorderThickness = new Thickness(active ? 1 : 0);
+            btn.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
+            btn.Foreground = active ? UiHelpers.AccentBrush : UiHelpers.SecondaryTextBrush;
         }
     }
 
@@ -78,16 +80,28 @@ public sealed class ReportView : Grid
 
         var header = new Grid();
         var exceeded = report.Status == "exceeded";
-        var status = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-        status.Children.Add(UiHelpers.Icon(exceeded ? "\uE783" : "\uE73E", 16, exceeded ? UiHelpers.WarningBrush : UiHelpers.SuccessBrush));
-        status.Children.Add(new TextBlock
+        var statusColor = exceeded ? Color.FromArgb(255, 0xD9, 0x77, 0x06) : Color.FromArgb(255, 0x1F, 0x9D, 0x55);
+        var statusPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        statusPanel.Children.Add(UiHelpers.Icon(exceeded ? "\uE783" : "\uE73E", 14, new SolidColorBrush(statusColor)));
+        statusPanel.Children.Add(new TextBlock
         {
             Text = exceeded ? Strings.Get("超过预算", "Over Budget") : Strings.Get("预算内", "Within Budget"),
-            FontSize = 15,
+            FontSize = 13,
             FontWeight = FontWeights.SemiBold,
-            Foreground = exceeded ? UiHelpers.WarningBrush : UiHelpers.SuccessBrush,
+            Foreground = new SolidColorBrush(statusColor),
         });
-        header.Children.Add(status);
+        var statusPill = new Border
+        {
+            Background = new SolidColorBrush(Color.FromArgb(28, statusColor.R, statusColor.G, statusColor.B)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(64, statusColor.R, statusColor.G, statusColor.B)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(14),
+            Padding = new Thickness(10, 4, 12, 4),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = statusPanel,
+        };
+        header.Children.Add(statusPill);
 
         var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         right.Children.Add(new TextBlock
@@ -150,7 +164,7 @@ public sealed class ReportView : Grid
         filterBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         filterBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(240) });
 
-        var seg = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        var seg = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
         _kindButtons.Clear();
         foreach (var (id, label) in new[] { ("all", Strings.Get("全部", "All")), ("Git", "Git"), ("LFS", "LFS") })
         {
@@ -158,6 +172,7 @@ public sealed class ReportView : Grid
             {
                 Content = label,
                 FontSize = 12,
+                CornerRadius = new CornerRadius(4),
                 Padding = new Thickness(12, 4, 12, 4),
             };
             btn.Click += (_, _) => _vm.KindFilter = id;
@@ -165,7 +180,16 @@ public sealed class ReportView : Grid
             seg.Children.Add(btn);
         }
         UpdateKindButtonStyles();
-        filterBar.Children.Add(seg);
+        var segWrap = new Border
+        {
+            Background = UiHelpers.SubtleBgBrush,
+            BorderBrush = UiHelpers.CardStrokeBrush,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(3),
+            Child = seg,
+        };
+        filterBar.Children.Add(segWrap);
 
         var onlyOver = new CheckBox
         {
@@ -197,16 +221,40 @@ public sealed class ReportView : Grid
     private static Border BuildBudgetCard(string title, string glyph, long value, long limit, bool exceeded, string display, string footnote)
     {
         var stack = new StackPanel { Spacing = 8 };
-        var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        titleRow.Children.Add(UiHelpers.Icon(glyph, 13, UiHelpers.SecondaryTextBrush));
-        titleRow.Children.Add(new TextBlock { Text = title, FontSize = 12, Foreground = UiHelpers.SecondaryTextBrush });
+        var ratio = limit > 0 ? Math.Min(100.0, (double)value / limit * 100.0) : (value > 0 ? 100.0 : 0.0);
+        var tint = exceeded ? Color.FromArgb(255, 0xD9, 0x77, 0x06) : Color.FromArgb(255, 0x25, 0x63, 0xEB);
+        var tintBrush = new SolidColorBrush(tint);
+
+        var titleRow = new Grid { ColumnSpacing = 8 };
+        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var iconBadge = new Border
+        {
+            Width = 28,
+            Height = 28,
+            CornerRadius = new CornerRadius(7),
+            Background = new SolidColorBrush(Color.FromArgb(26, tint.R, tint.G, tint.B)),
+            Child = UiHelpers.Icon(glyph, 13, tintBrush),
+        };
+        titleRow.Children.Add(iconBadge);
+
+        var titleText = new TextBlock { Text = title, FontSize = 12, FontWeight = FontWeights.Medium, Foreground = UiHelpers.SecondaryTextBrush, VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(titleText, 1);
+        titleRow.Children.Add(titleText);
+
+        var pctPill = UiHelpers.CreateBadge($"{ratio:0}%", tint, 10);
+        Grid.SetColumn(pctPill, 2);
+        titleRow.Children.Add(pctPill);
         stack.Children.Add(titleRow);
 
         var valRow = new Grid();
         valRow.Children.Add(new TextBlock
         {
             Text = display,
-            FontSize = 26,
+            FontFamily = UiHelpers.MonoFont,
+            FontSize = 24,
             FontWeight = FontWeights.SemiBold,
             Foreground = exceeded ? UiHelpers.WarningBrush : null,
         });
@@ -219,7 +267,6 @@ public sealed class ReportView : Grid
         }
         stack.Children.Add(valRow);
 
-        var ratio = limit > 0 ? Math.Min(100.0, (double)value / limit * 100.0) : (value > 0 ? 100.0 : 0.0);
         var bar = new ProgressBar
         {
             Maximum = 100,
@@ -234,6 +281,7 @@ public sealed class ReportView : Grid
         footRow.Children.Add(new TextBlock
         {
             Text = Strings.Get($"预算 {ByteFormatter.Format(limit)}", $"Limit {ByteFormatter.Format(limit)}"),
+            FontFamily = UiHelpers.MonoFont,
             FontSize = 11,
             Foreground = UiHelpers.SecondaryTextBrush,
             HorizontalAlignment = HorizontalAlignment.Right,
@@ -311,15 +359,17 @@ public sealed class ReportView : Grid
         var storageName = report.Lfs.RemoteStorageName;
         foreach (var row in _vm.VisibleRows)
         {
+            var captured = row;
             var item = new ListViewItem
             {
-                Tag = row,
+                Tag = captured,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
                 Padding = new Thickness(14, 6, 14, 6),
-                Content = BuildDataRow(row, _vm.ChangeFor(row), storageName),
+                Content = BuildDataRow(captured, _vm.ChangeFor(captured), storageName),
+                ContextFlyout = BuildFileContextMenu(captured),
             };
             list.Items.Add(item);
-            if (_vm.SelectedRow?.Id == row.Id)
+            if (_vm.SelectedRow?.Id == captured.Id)
                 list.SelectedItem = item;
         }
 
@@ -409,17 +459,37 @@ public sealed class ReportView : Grid
         grid.Children.Add(tb);
     }
 
+    private MenuFlyout BuildFileContextMenu(FileRow row)
+    {
+        var menu = new MenuFlyout();
+        menu.Items.Add(UiHelpers.CreateMenuItem(Strings.Get("复制相对路径", "Copy Relative Path"), "\uE8C8", () => UiHelpers.CopyToClipboard(row.DisplayPath)));
+        menu.Items.Add(UiHelpers.CreateMenuItem(Strings.Get("复制对象 ID", "Copy Object ID"), "\uE8D2", () => UiHelpers.CopyToClipboard(row.Object.Oid)));
+
+        var fullPath = _vm.Repository is not null && row.Object.Paths.Count > 0
+            ? Path.GetFullPath(Path.Combine(_vm.Repository, row.Object.Paths[0]))
+            : null;
+        if (!string.IsNullOrEmpty(fullPath) && File.Exists(fullPath))
+        {
+            menu.Items.Add(new MenuFlyoutSeparator());
+            menu.Items.Add(UiHelpers.CreateMenuItem(Strings.Get("在资源管理器中显示", "Show in Explorer"), "\uED25", () => UiHelpers.RevealInExplorer(fullPath)));
+            menu.Items.Add(UiHelpers.CreateMenuItem(Strings.Get("外部打开", "Open Externally"), "\uE8A7", () => UiHelpers.OpenFileWithDefaultApp(fullPath)));
+        }
+        return menu;
+    }
+
     private static Grid BuildDataRow(FileRow row, InspectionChange? change, string storageName)
     {
         var g = BuildTableRowLayout();
 
-        var pathPanel = new TextBlock
+        var pathPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+        pathPanel.Children.Add(UiHelpers.Icon(UiHelpers.FileGlyph(row.DisplayPath, row.Kind), 13, row.Kind == FileKind.Lfs ? UiHelpers.AccentBrush : UiHelpers.SecondaryTextBrush));
+        pathPanel.Children.Add(new TextBlock
         {
             Text = row.DisplayPath,
             FontSize = 13,
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center,
-        };
+        });
         ToolTipService.SetToolTip(pathPanel, string.Join("\n", row.Object.Paths));
         g.Children.Add(pathPanel);
 
@@ -442,6 +512,7 @@ public sealed class ReportView : Grid
         var sizeTb = new TextBlock
         {
             Text = ByteFormatter.Format(row.Object.Bytes),
+            FontFamily = UiHelpers.MonoFont,
             FontSize = 12,
             FontWeight = row.Object.ExceedsFileLimit ? FontWeights.SemiBold : FontWeights.Normal,
             Foreground = row.Object.ExceedsFileLimit ? UiHelpers.WarningBrush : null,
@@ -482,13 +553,16 @@ public sealed class ReportView : Grid
 
     private static FrameworkElement BuildFooter(InspectionReport report)
     {
-        var stack = new StackPanel { Spacing = 4 };
+        var stack = new StackPanel { Spacing = 6 };
         foreach (var warning in report.Warnings)
         {
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-            row.Children.Add(UiHelpers.Icon("\uE946", 12, UiHelpers.SecondaryTextBrush));
-            row.Children.Add(new TextBlock { Text = warning, FontSize = 12, Foreground = UiHelpers.SecondaryTextBrush, TextWrapping = TextWrapping.Wrap });
-            stack.Children.Add(row);
+            stack.Children.Add(new InfoBar
+            {
+                IsOpen = true,
+                IsClosable = false,
+                Severity = InfoBarSeverity.Informational,
+                Message = warning,
+            });
         }
         stack.Children.Add(new TextBlock
         {

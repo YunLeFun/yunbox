@@ -79,9 +79,9 @@ public sealed class FreezeEditorWindow : Window
         var presetFlyout = new MenuFlyout();
         foreach (var preset in FreezePreset.All)
         {
-            var mi = new MenuFlyoutItem { Text = $"{preset.Title}　{preset.Rules}" };
-            mi.Click += (_, _) => _rulesBox.Text = string.IsNullOrWhiteSpace(_rulesBox.Text) ? preset.Rules : $"{_rulesBox.Text.TrimEnd()}\n{preset.Rules}";
-            presetFlyout.Items.Add(mi);
+            var captured = preset;
+            presetFlyout.Items.Add(UiHelpers.CreateMenuItem($"{captured.Title}　{captured.Rules}", "\uE916", () =>
+                _rulesBox.Text = string.IsNullOrWhiteSpace(_rulesBox.Text) ? captured.Rules : $"{_rulesBox.Text.TrimEnd()}\n{captured.Rules}"));
         }
         presetBtn.Flyout = presetFlyout;
         rulesHeader.Children.Add(presetBtn);

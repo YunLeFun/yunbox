@@ -25,6 +25,7 @@ public sealed class FreezeFlyoutWindow : Window
     private readonly StackPanel _body = new() { Spacing = 8 };
     private readonly Border _outer = new() { CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1), Padding = new Thickness(14) };
     private readonly HashSet<string> _expanded = new(StringComparer.OrdinalIgnoreCase);
+    private int _openFlyoutCount;
 
     public FreezeFlyoutWindow(MainViewModel main, FreezeViewModel vm, Action openMain, Action<string> openEditor, Action openSettings, Action exitApp)
     {
@@ -48,6 +49,7 @@ public sealed class FreezeFlyoutWindow : Window
             presenter.IsMinimizable = false;
             presenter.IsAlwaysOnTop = true;
         }
+        try { if (appWindow is not null) appWindow.IsShownInSwitchers = false; } catch { }
 
         _outer.BorderBrush = UiHelpers.CardStrokeBrush;
         _outer.Child = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = _body };
@@ -55,7 +57,7 @@ public sealed class FreezeFlyoutWindow : Window
 
         Activated += (_, e) =>
         {
-            if (e.WindowActivationState == WindowActivationState.Deactivated)
+            if (e.WindowActivationState == WindowActivationState.Deactivated && _openFlyoutCount == 0)
                 HideFlyout();
         };
 
@@ -86,45 +88,57 @@ public sealed class FreezeFlyoutWindow : Window
 
     public void HideFlyout()
     {
+        _openFlyoutCount = 0;
         WindowBackdropHelper.GetAppWindow(this)?.Hide();
+    }
+
+    private MenuFlyout TrackFlyout(MenuFlyout flyout)
+    {
+        flyout.Opening += (_, _) => _openFlyoutCount++;
+        flyout.Closed += (_, _) => _openFlyoutCount = Math.Max(0, _openFlyoutCount - 1);
+        return flyout;
     }
 
     private void Render()
     {
         _body.Children.Clear();
         var st = _vm.CurrentStatus;
+        var isFrozen = st?.Check.IsFrozen == true;
+        var isPaused = st?.Check.Pause is not null;
+        var tint = st is null ? Colors.Gray : isPaused ? Color.FromArgb(255, 0xD9, 0x77, 0x06) : isFrozen ? Color.FromArgb(255, 0xE5, 0x48, 0x4D) : Color.FromArgb(255, 0x1F, 0x9D, 0x55);
 
         // Header
         var header = new Grid();
-        header.Children.Add(new TextBlock { Text = Strings.Get("推送时段", "Push Freeze"), FontSize = 14, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
-        var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        var brandRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+        brandRow.Children.Add(UiHelpers.CreateBrandMark(22));
+        brandRow.Children.Add(new TextBlock { Text = Strings.Get("推送时段", "Push Freeze"), FontSize = 14, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+        var pillLabel = st is null ? Strings.Get("读取中", "Loading") : isPaused ? Strings.Get("已暂停", "Paused") : isFrozen ? Strings.Get("禁推中", "Frozen") : Strings.Get("可推送", "Open");
+        brandRow.Children.Add(UiHelpers.CreateBadge(pillLabel, tint, 10));
+        header.Children.Add(brandRow);
+
+        var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         if (_vm.IsLoading || _vm.IsApplying)
             tools.Children.Add(new ProgressRing { IsActive = true, Width = 14, Height = 14 });
-        var refreshBtn = new Button { Content = UiHelpers.Icon("\uE72C", 12), Padding = new Thickness(6), Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0) };
+        var refreshBtn = new Button { Content = UiHelpers.Icon("\uE72C", 12) };
+        UiHelpers.ApplyButtonStyle(refreshBtn, "SubtleIconButtonStyle");
         refreshBtn.Click += async (_, _) => await _vm.RefreshAllAsync();
         tools.Children.Add(refreshBtn);
 
-        var pauseBtn = new Button { Content = UiHelpers.Icon("\uE916", 12), Padding = new Thickness(6), Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0) };
+        var pauseBtn = new Button { Content = UiHelpers.Icon("\uE916", 12) };
+        UiHelpers.ApplyButtonStyle(pauseBtn, "SubtleIconButtonStyle");
         ToolTipService.SetToolTip(pauseBtn, Strings.Get("暂停本机所有仓库的禁推时段（全局）", "Pause freeze windows for all repos on this machine (global)"));
-        var pauseFlyout = new MenuFlyout();
-        pauseFlyout.Items.Add(new MenuFlyoutItem
-        {
-            Text = Strings.Get("本机所有仓库（全局）", "All repositories (global)"),
-            IsEnabled = false,
-        });
+        var pauseFlyout = TrackFlyout(new MenuFlyout());
+        pauseFlyout.Items.Add(UiHelpers.CreateMenuItem(Strings.Get("本机所有仓库（全局）", "All repositories (global)"), "\uE774", () => { }, isEnabled: false));
         pauseFlyout.Items.Add(new MenuFlyoutSeparator());
         foreach (var opt in FreezePauseOption.All)
         {
-            var mi = new MenuFlyoutItem { Text = opt.Title };
-            mi.Click += async (_, _) => await _vm.PauseAsync("global", opt, _vm.CurrentPath);
-            pauseFlyout.Items.Add(mi);
+            var captured = opt;
+            pauseFlyout.Items.Add(UiHelpers.CreateMenuItem(captured.Title, "\uE916", () => _ = _vm.PauseAsync("global", captured, _vm.CurrentPath)));
         }
         if (_vm.GlobalPause is not null)
         {
             pauseFlyout.Items.Add(new MenuFlyoutSeparator());
-            var resume = new MenuFlyoutItem { Text = Strings.Get("恢复全局禁推时段", "Resume global freeze") };
-            resume.Click += async (_, _) => await _vm.ResumeAsync("global", _vm.CurrentPath);
-            pauseFlyout.Items.Add(resume);
+            pauseFlyout.Items.Add(UiHelpers.CreateMenuItem(Strings.Get("恢复全局禁推时段", "Resume global freeze"), "\uE768", () => _ = _vm.ResumeAsync("global", _vm.CurrentPath)));
         }
         pauseBtn.Flyout = pauseFlyout;
         tools.Children.Add(pauseBtn);
@@ -133,9 +147,6 @@ public sealed class FreezeFlyoutWindow : Window
 
         // Current status card
         var cardStack = new StackPanel { Spacing = 8 };
-        var isFrozen = st?.Check.IsFrozen == true;
-        var isPaused = st?.Check.Pause is not null;
-        var tint = st is null ? Colors.Gray : isPaused ? Color.FromArgb(255, 0xD9, 0x77, 0x06) : isFrozen ? Color.FromArgb(255, 0xE5, 0x48, 0x4D) : Color.FromArgb(255, 0x1F, 0x9D, 0x55);
         var statusRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
         statusRow.Children.Add(new Border
         {
@@ -232,7 +243,7 @@ public sealed class FreezeFlyoutWindow : Window
         // Footer actions
         _body.Children.Add(new Border { Height = 1, Background = UiHelpers.DividerBrush, Margin = new Thickness(0, 4, 0, 2) });
         _body.Children.Add(FlyoutAction("\uE9E9", Strings.Get("编辑禁推时段…", "Edit Freeze Windows…"), () => { HideFlyout(); _openEditor(_vm.CurrentPath); }));
-        _body.Children.Add(FlyoutAction("\uE8A7", Strings.Get("打开云匣", "Open YunBox"), () => { HideFlyout(); _openMain(); }));
+        _body.Children.Add(FlyoutCustomAction(UiHelpers.CreateBrandGlyph(13), Strings.Get("打开云匣", "Open YunBox"), () => { HideFlyout(); _openMain(); }));
         _body.Children.Add(FlyoutAction("\uE713", Strings.Get("设置…", "Settings…"), () => { HideFlyout(); _openSettings(); }));
         _body.Children.Add(FlyoutAction("\uE7E8", Strings.Get("退出云匣", "Exit YunBox"), () => { HideFlyout(); _exitApp(); }));
     }
@@ -276,17 +287,14 @@ public sealed class FreezeFlyoutWindow : Window
         {
             var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(26, 0, 0, 4) };
             var presetBtn = new Button { Content = Strings.Get("预设", "Preset"), FontSize = 11, Padding = new Thickness(8, 2, 8, 2) };
-            var fly = new MenuFlyout();
+            var fly = TrackFlyout(new MenuFlyout());
             foreach (var p in FreezePreset.All)
             {
-                var mi = new MenuFlyoutItem { Text = $"{p.Title}　{p.Rules}" };
-                mi.Click += async (_, _) => await _vm.ApplyPresetAsync(p, "local", path);
-                fly.Items.Add(mi);
+                var captured = p;
+                fly.Items.Add(UiHelpers.CreateMenuItem($"{captured.Title}　{captured.Rules}", "\uE916", () => _ = _vm.ApplyPresetAsync(captured, "local", path)));
             }
             fly.Items.Add(new MenuFlyoutSeparator());
-            var clr = new MenuFlyoutItem { Text = Strings.Get("清除本仓库规则", "Clear local rules") };
-            clr.Click += async (_, _) => await _vm.ClearAsync("local", path);
-            fly.Items.Add(clr);
+            fly.Items.Add(UiHelpers.CreateMenuItem(Strings.Get("清除本仓库规则", "Clear local rules"), "\uE74D", () => _ = _vm.ClearAsync("local", path)));
             presetBtn.Flyout = fly;
             actions.Children.Add(presetBtn);
 
@@ -357,13 +365,22 @@ public sealed class FreezeFlyoutWindow : Window
         Margin = new Thickness(4, 2, 0, 0),
     };
 
-    private static Button FlyoutAction(string glyph, string text, Action onClick)
+    private static Button FlyoutAction(string glyph, string text, Action onClick) =>
+        FlyoutCustomAction(UiHelpers.Icon(glyph, 12), text, onClick);
+
+    private static Button FlyoutCustomAction(UIElement icon, string text, Action onClick)
     {
-        var btn = UiHelpers.IconTextButton(glyph, text, compact: true);
-        btn.HorizontalAlignment = HorizontalAlignment.Stretch;
-        btn.HorizontalContentAlignment = HorizontalAlignment.Left;
-        btn.Background = new SolidColorBrush(Colors.Transparent);
-        btn.BorderThickness = new Thickness(0);
+        var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        panel.Children.Add(icon);
+        panel.Children.Add(new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center, FontSize = 12 });
+        var btn = new Button
+        {
+            Content = panel,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Left,
+            Padding = new Thickness(8, 5, 8, 5),
+        };
+        UiHelpers.ApplyButtonStyle(btn, "FluentToolbarButtonStyle");
         btn.Click += (_, _) => onClick();
         return btn;
     }
