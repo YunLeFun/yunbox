@@ -4,6 +4,10 @@ The command-line tool (the `yunbox` npm package) and the macOS app share one ver
 
 ## Unreleased
 
+### Added
+
+- Native Windows 11 desktop client (`apps/windows`, WinUI 3) with multi-repository push inspection, image & text diff previews, asset type rules, COS/S3 storage setup, push protection history, system tray freeze flyout, and a native Windows push confirmation dialog for CLI pushes.
+
 ## 0.1.14 - 2026-12-19
 
 ### Changed

@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import process from 'node:process'
 import { PassThrough, Readable } from 'node:stream'
 import { afterEach, describe, expect, it } from 'vitest'
-import { askPush } from '../src/confirm.ts'
+import { askPush, resolveWindowsDesktopBinary } from '../src/confirm.ts'
 import { createRepository, createSandbox, git, runYunBox } from './helpers.ts'
 
 const sandboxes: Sandbox[] = []
@@ -153,5 +153,22 @@ process.stdout.write('yunbox-preview:0\\n');
     expect(answer).toEqual({ answer: 'continue', note: 'yunbox-preview:0 已核对素材' })
     const directory = await readFile(resultFile, 'utf8')
     await expect(readFile(join(directory, '0', 'diff.json'))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+})
+
+describe('windows confirmation binary resolution', () => {
+  it('prefers YUNBOX_DESKTOP_BIN when it exists', () => {
+    const custom = 'C:\\Custom\\YunBox.Desktop.exe'
+    expect(resolveWindowsDesktopBinary(
+      { YUNBOX_DESKTOP_BIN: custom, LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local' },
+      p => p === custom,
+    )).toBe(custom)
+  })
+
+  it('returns undefined when no desktop executable is present', () => {
+    expect(resolveWindowsDesktopBinary(
+      { LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local', ProgramFiles: 'C:\\Program Files' },
+      () => false,
+    )).toBeUndefined()
   })
 })

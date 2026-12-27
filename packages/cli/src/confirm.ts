@@ -3,10 +3,12 @@ import type { InspectionChange, PushInspection } from './inspect.ts'
 import type { PushEnds } from './push-context.ts'
 import { Buffer } from 'node:buffer'
 import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import process from 'node:process'
+import { fileURLToPath } from 'node:url'
 import { escapeHtml, renderDiffHtml, textDiff } from './diff-page.ts'
 import { readGitConfig } from './git.ts'
 import { inspectGit } from './inspect-git.ts'
@@ -551,8 +553,10 @@ export async function askPush(context: CliContext, report: PushInspection, optio
   const ui = options.ui ?? confirmUi(context.env.YUNBOX_CONFIRM_UI ?? await readGitConfig(context, 'yunbox.confirmUI'))
   const push = options.push ?? await describePush(context, options)
   const { source, target } = push
-  if (ui === 'dialog' || (ui === 'auto' && process.platform === 'darwin' && !context.env.SSH_CONNECTION)) {
-    const answer = await askDialog(context, report, push)
+  if (ui === 'dialog' || (ui === 'auto' && (process.platform === 'darwin' || process.platform === 'win32') && !context.env.SSH_CONNECTION)) {
+    const answer = process.platform === 'win32'
+      ? await askWindowsDialog(context, report, push)
+      : await askDialog(context, report, push)
     if (answer !== undefined)
       return answer
   }
@@ -627,6 +631,56 @@ async function lfsObjects(context: CliContext): Promise<string | undefined> {
   catch {
     return undefined
   }
+}
+
+/**
+ * Resolve the native Windows desktop executable used for push confirmation dialogs.
+ * Checks `YUNBOX_DESKTOP_BIN`, a sibling exe beside a bundled CLI, and standard install locations.
+ */
+export function resolveWindowsDesktopBinary(env: NodeJS.ProcessEnv, exists: (path: string) => boolean = existsSync): string | undefined {
+  const candidates: (string | undefined)[] = [
+    env.YUNBOX_DESKTOP_BIN,
+    resolve(dirname(fileURLToPath(import.meta.url)), '..', 'YunBox.Desktop.exe'),
+    env.LOCALAPPDATA ? join(env.LOCALAPPDATA, 'Programs', 'YunBox', 'YunBox.Desktop.exe') : undefined,
+    env.ProgramFiles ? join(env.ProgramFiles, 'YunBox', 'YunBox.Desktop.exe') : undefined,
+  ]
+  return candidates.find((candidate): candidate is string => Boolean(candidate && exists(candidate)))
+}
+
+async function askWindowsDialog(context: CliContext, report: PushInspection, push: PushEnds): Promise<PushAnswer | undefined> {
+  const binary = resolveWindowsDesktopBinary(context.env)
+  if (!binary)
+    return undefined
+  const title = report.status === 'exceeded'
+    ? push.target ? `推送到 ${push.target} 超过限额` : '推送超过限额'
+    : push.target ? `确认推送到 ${push.target}` : '确认推送'
+  const info = [push.source, ...(report.status === 'exceeded' ? exceededReasons(report) : ['未超限；已启用每次推送确认'])].join('\n')
+  const payload = JSON.stringify({
+    title,
+    info,
+    report,
+    pushRoot: push.root ?? null,
+    pushSource: push.source,
+    pushTarget: push.target ?? null,
+    pushWeb: push.web ?? null,
+    lfsObjectsDir: await lfsObjects(context) ?? null,
+  })
+  return new Promise((resolve) => {
+    const child = spawn(binary, ['--confirm'], {
+      cwd: context.cwd,
+      env: { ...context.env, GIT_TERMINAL_PROMPT: '0', GIT_NO_LAZY_FETCH: '1', GIT_OPTIONAL_LOCKS: '0' },
+      stdio: ['pipe', 'pipe', 'ignore'],
+      windowsHide: false,
+    })
+    const chunks: Buffer[] = []
+    child.stdout.on('data', (chunk: Buffer) => chunks.push(chunk))
+    child.stdin.on('error', () => {})
+    child.on('error', () => resolve(undefined))
+    child.on('close', (code) => {
+      resolve(code === 0 ? parseDialogOutput(Buffer.concat(chunks).toString('utf8')) : undefined)
+    })
+    child.stdin.end(payload)
+  })
 }
 
 function runDialog(args: string[], env: NodeJS.ProcessEnv, cwd: string, html: string, preview: (index: number) => void): Promise<PushAnswer | undefined> {

@@ -9,6 +9,9 @@ export default antfu(
     vue: true,
     ignores: [
       '**/dist/**',
+      '**/bin/**',
+      '**/obj/**',
+      '**/publish/**',
       '**/.build/**',
       '**/.swiftpm/**',
       'coverage/**',

@@ -76,7 +76,17 @@ export async function installLfsWithHooks(context: CliContext): Promise<GitResul
       throw new CliError('原有 pre-push 钩子尚未接入 git-lfs；请按 git lfs update --manual 的说明串行接入，再重试初始化')
     if (!state.hadOriginal) {
       const original = await readFile(join(temporary, 'pre-push'), 'utf8')
-      const wrapper = state.wrapper.replace(/\n[^\n]*\n$/, `\n${shellQuote(backup.replaceAll('\\', '/'))} "$@" <"$input"\n`)
+      const backupCall = `${shellQuote(backup.replaceAll('\\', '/'))} "$@" <"$input"`
+      const execMatch = /\nexec ([^\n]+)\n$/.exec(state.wrapper)
+      const wrapper = execMatch
+        ? `${state.wrapper.slice(0, execMatch.index)}
+input=$(mktemp "\${TMPDIR:-/tmp}/yunbox-pre-push.XXXXXX")
+trap 'rm -f "$input"' EXIT HUP INT TERM
+cat >"$input"
+${execMatch[1]} <"$input" || exit $?
+${backupCall}
+`
+        : state.wrapper.replace(/\n[^\n]*\n$/, `\n${backupCall}\n`)
       await writeFile(backup, original, { mode: 0o755, flag: 'wx' })
       try {
         await writeFile(path, wrapper, { mode: 0o755 })
